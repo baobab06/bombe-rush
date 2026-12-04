@@ -24,8 +24,8 @@ android {
         applicationId = "com.bomberush.game"
         minSdk = 24
         targetSdk = 36
-        versionCode = 66
-        versionName = "1.22.0"
+        versionCode = 67
+        versionName = "1.22.1"
         manifestPlaceholders["admobAppId"] = admobAppId
     }
 

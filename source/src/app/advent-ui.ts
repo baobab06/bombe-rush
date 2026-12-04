@@ -79,12 +79,13 @@ export class AdventUI {
         const b = document.createElement("button");
         b.className = `ad-gift w${n % 6}${done ? " done" : ""}${can ? " can" : ""}${hero ? " hero" : ""}${special ? " special" : ""}${n === info.day ? " today" : ""}`;
         b.setAttribute("aria-label", `Jour ${n}`);
-        const label = rewardLabel(r);
+        // le contenu reste une surprise : seul le gros lot du 24 est annoncé
+        const label = hero ? rewardLabel(r) : "";
         b.innerHTML = `<span class="ad-box"><span class="ad-rib-v"></span><span class="ad-rib-h"></span></span>
           <span class="ad-lid"><span class="ad-rib-v"></span><span class="ad-bow"><i></i><i></i><b></b></span></span>
           <span class="ad-tag">${n}</span>
           <span class="ad-in"></span>
-          <span class="ad-cap">${done ? "✓ Ouvert" : can ? "OUVRE !" : label}</span>
+          <span class="ad-cap">${done ? "✓ Ouvert" : can ? "OUVRE !" : hero ? label : ""}</span>
           ${n === info.day && !done ? '<span class="ad-today">AUJOURD\'HUI</span>' : ""}`;
         const inside = b.querySelector<HTMLElement>(".ad-in")!;
         // l'aperçu du cadeau : visible dans les boîtes ouvertes et la grande boîte du 24
