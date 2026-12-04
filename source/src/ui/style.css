@@ -2148,6 +2148,7 @@ body.launching #btnPlay, body.launching #btnLaunch, body.launching #btnAgain, bo
 .ad-gift.hero .ad-in { opacity: 1; left: 4%; right: 52%; top: -16%; bottom: 0; }
 .ad-gift.hero .ad-art canvas { width: 23cqh !important; height: 23cqh !important; }
 .ad-gift.hero .ad-cap { left: 50%; right: 2%; bottom: -1cqh; font-family: var(--display); font-weight: 400; font-size: max(10px, 3.2cqh); color: #ffd23f; }
+.ad-gift.hero .ad-mystery { font-style: normal; font-family: var(--display); font-size: 17cqh; line-height: 1; color: #ffd23f; text-shadow: 0 .8cqh 0 var(--ink), 0 0 3cqh rgba(255,210,63,.75); animation: avBlink 1.4s ease-in-out infinite alternate; }
 .ad-gift.hero:not(.done) .ad-in::before { content: ""; position: absolute; inset: 10% 10%; border-radius: 50%; background: radial-gradient(circle, rgba(255,230,120,.55), transparent 70%); animation: avBlink 1.4s ease-in-out infinite alternate; z-index: -1; }
 /* à ouvrir maintenant */
 .ad-gift.can { animation: adWiggle 1.6s ease-in-out infinite; filter: drop-shadow(0 0 1.6cqh rgba(255,230,120,.95)); }

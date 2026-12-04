@@ -79,17 +79,19 @@ export class AdventUI {
         const b = document.createElement("button");
         b.className = `ad-gift w${n % 6}${done ? " done" : ""}${can ? " can" : ""}${hero ? " hero" : ""}${special ? " special" : ""}${n === info.day ? " today" : ""}`;
         b.setAttribute("aria-label", `Jour ${n}`);
-        // le contenu reste une surprise : seul le gros lot du 24 est annoncé
-        const label = hero ? rewardLabel(r) : "";
+        // le contenu de chaque case reste une surprise jusqu'à son ouverture (le 24 compris)
+        const label = can ? "OUVRE !" : hero ? "Le gros lot !" : "";
         b.innerHTML = `<span class="ad-box"><span class="ad-rib-v"></span><span class="ad-rib-h"></span></span>
           <span class="ad-lid"><span class="ad-rib-v"></span><span class="ad-bow"><i></i><i></i><b></b></span></span>
           <span class="ad-tag">${n}</span>
           <span class="ad-in"></span>
-          <span class="ad-cap">${done ? "✓ Ouvert" : can ? "OUVRE !" : hero ? label : ""}</span>
+          <span class="ad-cap">${done ? "✓ Ouvert" : label}</span>
           ${n === info.day && !done ? '<span class="ad-today">AUJOURD\'HUI</span>' : ""}`;
         const inside = b.querySelector<HTMLElement>(".ad-in")!;
-        // l'aperçu du cadeau : visible dans les boîtes ouvertes et la grande boîte du 24
-        if (done || hero || special) inside.appendChild(rewardArt(r, hero ? 132 : 68));
+        // l'aperçu du cadeau : visible dans les boîtes ouvertes ; silhouette mystère pour les objets exclusifs ;
+        // un grand « ? » pour le gros lot du 24 tant qu'il n'est pas ouvert
+        if (done || (special && !hero)) inside.appendChild(rewardArt(r, hero ? 132 : 68));
+        else if (hero) inside.insertAdjacentHTML("beforeend", `<em class="ad-mystery">?</em>`);
         b.addEventListener("click", () => {
           if (!can) {
             audio.play("tab");
@@ -106,7 +108,8 @@ export class AdventUI {
           this.ctx.persist();
           audio.play("unlock");
           // la boîte s'ouvre (couvercle qui saute, confettis), puis la récompense
-          if (!inside.childElementCount) inside.appendChild(rewardArt(r, 68));
+          if (hero) inside.replaceChildren(rewardArt(r, 132));
+          else if (!inside.childElementCount) inside.appendChild(rewardArt(r, 68));
           b.classList.add("opening");
           b.insertAdjacentHTML("beforeend", `<span class="ad-burst">${Array.from({ length: 12 }, (_, k) => `<i style="--a:${k * 30}deg;--c:${["#ffd23f", "#ff4d6d", "#4cc9f0", "#8ae65a"][k % 4]}"></i>`).join("")}</span>`);
           window.setTimeout(() => {
@@ -120,26 +123,6 @@ export class AdventUI {
         grid.appendChild(b);
       });
     });
-  }
-}
-
-/** Petit texte sous la boîte. */
-function rewardLabel(r: Reward): string {
-  switch (r.kind) {
-    case "coins":
-      return `${r.amount} pièces`;
-    case "bombers":
-      return `${r.amount} bombers`;
-    case "chest":
-      return cellOf(r).lb;
-    case "theme":
-      return r.id === "pere-noel" ? "Skin Père Noël" : "Skin Bonhomme";
-    case "item": {
-      const it = getItem(r.id);
-      return it?.kind === "emote" ? `Emote ${getEmote(r.id)?.emoji ?? ""}` : it?.kind === "boom" ? "Bombe-cadeau" : it?.kind === "title" ? "Titre" : it?.kind === "accessory" ? "Bonnet de Noël" : "Surprise";
-    }
-    default:
-      return cellOf(r).lb;
   }
 }
 
