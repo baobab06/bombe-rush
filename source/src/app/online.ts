@@ -10,6 +10,7 @@ export interface OnlineIdentity {
   skinId?: string;
   accessoryId?: string;
   trailId?: string;
+  petId?: string;
   boomId?: string;
 }
 
@@ -174,7 +175,7 @@ export class OnlineController {
   updateIdentity() {
     const id = this.identity();
     this.conn?.send({ t: "setName", name: id.name });
-    this.conn?.send({ t: "setLook", characterId: id.characterId, skinId: id.skinId, accessoryId: id.accessoryId, trailId: id.trailId, boomId: id.boomId });
+    this.conn?.send({ t: "setLook", characterId: id.characterId, skinId: id.skinId, accessoryId: id.accessoryId, trailId: id.trailId, boomId: id.boomId, petId: id.petId });
   }
   sendEmote(id: string) {
     this.conn?.send({ t: "emote", id });

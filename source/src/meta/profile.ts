@@ -3,6 +3,10 @@
  * permettre les migrations (et plus tard une synchro serveur).
  */
 import { defaultAdv, type AdvState } from "./adventure";
+import { DEFAULT_PET } from "../core/pets";
+import type { PetState } from "./pets";
+import { defaultTower, type TowerState } from "./tower";
+import { defaultChallenge, type ChallengeState } from "./challenge";
 import { defaultAdvent, type AdventState } from "./advent";
 import { DEFAULT_BOOM, DEFAULT_EMOTES, DEFAULT_TITLE, DEFAULT_TRAIL } from "../core/cosmetics";
 import type { ChestTier } from "./progress-config";
@@ -96,7 +100,7 @@ export interface Profile {
   /** skin équipé par personnage (id de personnage → id de skin) */
   equippedSkins: Record<string, string>;
   /** accessoire, effet et emotes équipés (communs à tous les personnages) */
-  equipped: { accessory: string | null; trail: string; emotes: string[]; boom: string; title: string };
+  equipped: { accessory: string | null; trail: string; emotes: string[]; boom: string; title: string; pet: string | null };
   /** tout ce qui a été acheté (skins, accessoires, effets, emotes, persos) */
   owned: string[];
   ownedCharacters: string[];
@@ -115,6 +119,12 @@ export interface Profile {
   pass: PassState;
   /** mode Aventure : étoiles, records, paliers */
   adv: AdvState;
+  /** compagnons : niveau et expérience */
+  pets: Record<string, PetState>;
+  /** la Tour infinie */
+  tower: TowerState;
+  /** Défi de la semaine */
+  chal: ChallengeState;
   /** calendrier de l'Avent : cases ouvertes */
   advent: AdventState;
   /** rang compétitif local */
@@ -179,7 +189,7 @@ export function defaultProfile(): Profile {
     bestSurvival: 0,
     characterId: "renard",
     equippedSkins: {},
-    equipped: { accessory: null, trail: DEFAULT_TRAIL, emotes: [...DEFAULT_EMOTES], boom: DEFAULT_BOOM, title: DEFAULT_TITLE },
+    equipped: { accessory: null, trail: DEFAULT_TRAIL, emotes: [...DEFAULT_EMOTES], boom: DEFAULT_BOOM, title: DEFAULT_TITLE, pet: DEFAULT_PET },
     owned: [],
     ownedCharacters: [...DEFAULT_CHARACTERS],
     daily: { last: null, streak: 0 },
@@ -187,6 +197,9 @@ export function defaultProfile(): Profile {
     weekly: { week: "", list: [] },
     pass: defaultPass(),
     adv: defaultAdv(),
+    pets: {},
+    tower: defaultTower(),
+    chal: defaultChallenge(),
     advent: defaultAdvent(),
     mastery: {},
     achievements: {},

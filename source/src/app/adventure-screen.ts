@@ -11,6 +11,7 @@ import {
   firstClearReward, goalText, levelOpen, nextLevel, nextMilestone, recordLevel, starTexts, worldOpen, worldStars, type AdvLevel,
 } from "../meta/adventure";
 import { grantAll, type Granted } from "../meta/grants";
+import { PET_SOLO_XP, addPetXp } from "../meta/pets";
 import { addPassStars } from "../meta/pass";
 import type { Reward } from "../meta/progress-config";
 import { drawCharacter, lookOf } from "../render/bodies";
@@ -32,12 +33,12 @@ function starsHtml(n: number, cls = "") {
   return `<span class="adv-stars ${cls}">${[1, 2, 3].map((i) => `<i class="${i <= n ? "on" : ""}">★</i>`).join("")}</span>`;
 }
 
-function rewardChips(list: Reward[]) {
+export function rewardChips(list: Reward[]) {
   return list.map((r) => { const c = cellOf(r); return `<span class="adv-chip${c.rare ? " rare" : ""}">${c.ic} ${c.lb}</span>`; }).join("");
 }
 
 /** Petite tête de personnage dans un canvas. */
-function head(characterId: string, skinId: string | undefined, size: number, cls: string, expr = "normal"): HTMLCanvasElement {
+export function head(characterId: string, skinId: string | undefined, size: number, cls: string, expr = "normal"): HTMLCanvasElement {
   const cv = document.createElement("canvas");
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   cv.width = cv.height = Math.round(size * dpr);
@@ -239,6 +240,7 @@ export class AdventureScreen {
     const got: Granted[] = [];
     if (o.rewards.length) grantAll(p, o.rewards, got, "adventure");
     const pass = r.won ? addPassStars(p, ADV_PASS_STARS) : null;
+    if (r.won) addPetXp(p, PET_SOLO_XP);
     this.ctx.persist();
     this.world = l.world;
     this.render(false);
@@ -284,7 +286,7 @@ export class AdventureScreen {
 }
 
 /** Petit conseil après un échec. */
-function tip(l: AdvLevel): string {
+export function tip(l: AdvLevel): string {
   switch (l.goal) {
     case "crates":
       return "💡 Pose tes bombes au milieu des caisses : une bombe peut en casser plusieurs.";
@@ -295,6 +297,7 @@ function tip(l: AdvLevel): string {
     case "boss":
       return `💡 ${l.boss!.name} a un bouclier après chaque coup : recule, puis reviens quand il clignote plus.`;
     default:
+      if (l.modeId === "potato") return "💡 Garde tes distances avec celui qui a la patate, et pose une bombe pour l'étourdir.";
       return "💡 Ramasse des bonus au début (🔥 portée, 💣 bombes, 👟 vitesse) avant d'attaquer.";
   }
 }

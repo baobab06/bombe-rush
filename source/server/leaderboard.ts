@@ -17,6 +17,8 @@
  *   POST /api/lb/cancel   { id, secret, ticket }        (ticket arrivé trop tard : pas de pénalité)
  *   POST /api/lb/submit   { id, secret, ticket, name, spec, log } → { ok, delta, points, week, pos, weekPos }
  *   GET  /api/lb/top?board=week|all&id=…&limit=…   → classement
+ *   POST /api/lb/challenge { id?, secret?, name, week, characterId, log }   → Défi de la semaine (partie rejouée)
+ *   GET  /api/lb/challenge?id=…     → classement du défi
  *   POST /api/admin/lb/hide { id, hidden }   (ADMIN_TOKEN) : retirer un pseudo du classement
  *
  * Stockage : un seul document (même base que les comptes), gardé en mémoire.
@@ -28,6 +30,11 @@ import type { Difficulty } from "../src/core/types";
 import { compBots, compMode, rankIndex, seasonEnd, seasonId, trophyDelta } from "../src/meta/rank";
 import { columnOf, type Placement } from "../src/meta/rewards";
 import { DIFFICULTIES, RANKED_MODES, Replay, checkSpec, type RankedSpec, type ReplayOutcome } from "../src/net/replay";
+import { challengeConfig, challengeEnd, challengeScore, challengeWeek, isWeekId } from "../src/meta/challenge";
+import { CHARACTERS } from "../src/core/characters";
+import type { Match, MatchConfig } from "../src/core/match";
+import { NEW_MODES } from "../src/net/protocol";
+import { RANK_RULES } from "../src/meta/progress-config";
 import { MemoryStore, type KvStore } from "./accounts";
 import { adminOk } from "./updates";
 
@@ -65,6 +72,9 @@ export interface LbPlayer {
 interface Doc {
   v: 1;
   players: Record<string, LbPlayer>;
+  /** Défi de la semaine : meilleur score de chacun, et top 10 de la semaine passée */
+  ch?: { week: string; s: Record<string, number> };
+  chLast?: { week: string; top: string[] };
   /** dernière semaine terminée : top 10 */
   last?: { week: string; top: string[] };
   /** saison en cours (mois UTC) : à chaque nouveau mois, tout le monde repart de 0 */
@@ -225,7 +235,7 @@ export class LeaderboardService {
     await this.ready();
     this.rollWeek();
     // anciennes versions du jeu (avant les trophées) : partie non classée
-    if (b.comp !== 2) return { error: "Mets le jeu à jour pour jouer en Compétition.", status: 400 };
+    if (b.comp !== 2 && b.comp !== 3) return { error: "Mets le jeu à jour pour jouer en Compétition.", status: 400 };
     let id = typeof b.id === "string" ? b.id : "";
     let secret: string | undefined;
     let p = this.player(b.id, b.secret);
@@ -238,7 +248,7 @@ export class LeaderboardService {
     this.settleOpen(p);
     // trophées affichés sur l'appareil (parties hors ligne comprises) : ne peuvent que DURCIR les adversaires
     const local = Math.max(0, Math.min(100000, Math.floor(Number(b.pts) || 0)));
-    const t: Ticket = { id: randomBytes(8).toString("base64url"), seed: randomBytes(4).readUInt32BE(0) >>> 1, at: this.now(), mode: compMode(() => randomBytes(4).readUInt32BE(0) / 2 ** 32), bots: compBots(Math.max(p.p, local)) };
+    const t: Ticket = { id: randomBytes(8).toString("base64url"), seed: randomBytes(4).readUInt32BE(0) >>> 1, at: this.now(), mode: compMode(() => randomBytes(4).readUInt32BE(0) / 2 ** 32, b.comp === 3 ? RANK_RULES.modes : RANK_RULES.modes.filter((m) => !NEW_MODES.includes(m))), bots: compBots(Math.max(p.p, local)) };
     p.t = t;
     p.s = this.now();
     this.touch();
@@ -273,7 +283,7 @@ export class LeaderboardService {
     if (this.queue.length > 40) return { ok: false, error: "serveur occupé, réessaie plus tard", status: 503 };
     p.t = null; // un seul envoi par ticket
     this.touch();
-    const out = await this.enqueue(spec, Array.isArray(b.log) ? (b.log as number[]) : []);
+    const { out } = await this.enqueue(spec, Array.isArray(b.log) ? (b.log as number[]) : []);
     const elapsed = this.now() - t.at;
     let pl: Placement;
     let won = false;
@@ -293,13 +303,13 @@ export class LeaderboardService {
     return { ok: true, delta, points: p.p, week: p.w, place: pl.abandon ? null : pl.place, draw: !!pl.draw, note, pos: this.position(b.id as string, "all"), weekPos: this.position(b.id as string, "week") };
   }
 
-  private enqueue(spec: RankedSpec, log: number[]): Promise<ReplayOutcome> {
+  private enqueue(spec: RankedSpec | MatchConfig, log: number[]): Promise<{ out: ReplayOutcome; match: Match }> {
     return new Promise((resolve) => {
       this.queue.push(async () => {
         const r = new Replay(spec, log);
         let out: ReplayOutcome | null = null;
         while (!(out = r.run(this.chunk))) await new Promise((ok) => setImmediate(ok));
-        resolve(out);
+        resolve({ out, match: r.match });
       });
       void this.drain();
     });
@@ -316,6 +326,70 @@ export class LeaderboardService {
       }
     }
     this.busy = false;
+  }
+
+  // ------------------------------------------------- Défi de la semaine
+  /** Nouvelle semaine : on garde le top 10 de la précédente, puis on repart de zéro. */
+  private rollChallenge(): { week: string; s: Record<string, number> } {
+    const week = challengeWeek(this.now());
+    if (this.doc.ch?.week !== week) {
+      if (this.doc.ch) this.doc.chLast = { week: this.doc.ch.week, top: this.chRanking().slice(0, 10) };
+      this.doc.ch = { week, s: {} };
+      this.touch();
+    }
+    return this.doc.ch!;
+  }
+  private chRanking(): string[] {
+    const s = this.doc.ch?.s ?? {};
+    const P = this.doc.players;
+    return Object.keys(s).filter((id) => P[id] && !P[id].x).sort((a, b) => s[b] - s[a] || P[a].s - P[b].s);
+  }
+
+  /** Partie du Défi : rejouée ici, le score envoyé par le jeu n'est pas cru. */
+  async challengeSubmit(b: { id?: unknown; secret?: unknown; name?: unknown; week?: unknown; characterId?: unknown; log?: unknown }, canCreate: () => boolean) {
+    await this.ready();
+    const week = this.rollChallenge().week;
+    if (!isWeekId(b.week) || b.week !== week) return { ok: false, error: "Ce défi est terminé, un nouveau t'attend !", status: 409 };
+    if (!CHARACTERS.some((c) => c.id === b.characterId)) return { ok: false, error: "personnage", status: 400 };
+    if (this.queue.length > 40) return { ok: false, error: "serveur occupé, réessaie plus tard", status: 503 };
+    let id = typeof b.id === "string" ? b.id : "";
+    let secret: string | undefined;
+    let p = this.player(b.id, b.secret);
+    if (!p) {
+      if (!canCreate()) return { ok: false, error: "Trop de nouveaux joueurs depuis cette adresse.", status: 429 };
+      ({ id, secret, p } = this.create(cleanLbName(b.name)));
+    }
+    p.n = cleanLbName(b.name ?? p.n);
+    const cfg = challengeConfig(week, { name: "joueur", characterId: b.characterId as string, isBot: false });
+    const { out, match } = await this.enqueue(cfg, Array.isArray(b.log) ? (b.log as number[]) : []);
+    if (match.phase !== "over" || out.ticks < 60) return { ok: false, error: "partie incomplète", status: 400, id, secret };
+    const score = challengeScore(match);
+    const ch = this.rollChallenge();
+    if (ch.week === week && score > (ch.s[id] ?? 0)) {
+      ch.s[id] = score;
+      p.s = this.now();
+      this.touch();
+    }
+    const pos = this.chRanking().indexOf(id) + 1;
+    return { ok: true, id, secret, score, best: ch.s[id] ?? score, pos: pos || null };
+  }
+
+  async challengeTop(id: string | null, limit: number) {
+    await this.ready();
+    const ch = this.rollChallenge();
+    const ids = this.chRanking();
+    const P = this.doc.players;
+    const last = this.doc.chLast;
+    const mine = id ? ids.indexOf(id) : -1;
+    const lastPos = id && last ? last.top.indexOf(id) : -1;
+    return {
+      week: ch.week,
+      ends: challengeEnd(ch.week),
+      total: ids.length,
+      entries: ids.slice(0, limit).map((pid) => ({ n: P[pid].n, p: ch.s[pid], ...(pid === id ? { me: true } : {}) })),
+      me: mine >= 0 ? { pos: mine + 1, p: ch.s[id!] } : null,
+      last: last ? { week: last.week, pos: lastPos >= 0 ? lastPos + 1 : null } : null,
+    };
   }
 
   private ranking(board: "all" | "week"): string[] {
@@ -436,6 +510,15 @@ export function leaderboardRoutes(svc: LeaderboardService, adminToken: string | 
         if (!ticketLimit.allow(ip)) return reply(429, { error: "Trop de requêtes" });
         const r = await svc.ticket(await readJson(req, 4096), () => createLimit.allow(ip));
         return "error" in r ? reply(r.status ?? 400, { error: r.error }) : reply(200, r);
+      }
+      if (path === "/api/lb/challenge" && req.method === "GET") {
+        if (!readLimit.allow(ip)) return reply(429, { error: "Trop de requêtes" });
+        return reply(200, await svc.challengeTop(query.get("id"), Math.max(1, Math.min(100, Number(query.get("limit")) || 50))));
+      }
+      if (path === "/api/lb/challenge" && req.method === "POST") {
+        if (!submitLimit.allow(ip)) return reply(429, { error: "Trop de requêtes" });
+        const r = await svc.challengeSubmit(await readJson(req, 1_200_000), () => createLimit.allow(ip));
+        return reply(r.ok ? 200 : (r as { status?: number }).status ?? 400, r);
       }
       if (path === "/api/lb/cancel" && req.method === "POST") return reply(200, await svc.cancel(await readJson(req, 4096)));
       if (path === "/api/lb/submit" && req.method === "POST") {

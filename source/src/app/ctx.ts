@@ -7,7 +7,7 @@ import type { UiFx } from "../ui/fx";
 import { locale } from "../i18n/locale";
 
 export type ScreenId =
-  | "home" | "setup" | "settings" | "pause" | "results" | "game" | "private" | "lobby" | "boot" | "welcome" | "invite" | "shop" | "collection" | "missions" | "pass" | "profile" | "rank" | "chests" | "tutorial" | "world" | "adventure";
+  | "home" | "setup" | "settings" | "pause" | "results" | "game" | "private" | "lobby" | "boot" | "welcome" | "invite" | "shop" | "collection" | "missions" | "pass" | "profile" | "rank" | "chests" | "tutorial" | "world" | "adventure" | "tower" | "challenge";
 
 export interface AppCtx {
   readonly profile: Profile;

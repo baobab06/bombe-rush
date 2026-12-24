@@ -14,6 +14,7 @@ import { serverBase } from "./config";
 import type { RankedSpec } from "./replay";
 
 const PENDING = "bomberush.worldPending";
+const CH_PENDING = "bomberush.chPending";
 const BACKUP = "bomberush.world";
 const TICKET_TIMEOUT = 2500;
 
@@ -42,6 +43,26 @@ export interface WorldBoard {
   weekEnds: number;
   seasonEnds?: number;
   last: { week: string; pos: number | null } | null;
+}
+export interface ChallengeBoard {
+  week: string;
+  ends: number;
+  total: number;
+  entries: { n: string; p: number; me?: boolean }[];
+  me: { pos: number; p: number } | null;
+  last: { week: string; pos: number | null } | null;
+}
+export interface ChallengeResult {
+  ok: boolean;
+  score?: number;
+  best?: number;
+  pos?: number | null;
+}
+interface ChPending {
+  week: string;
+  characterId: string;
+  score: number;
+  log: number[];
 }
 interface Pending {
   id: string;
@@ -133,7 +154,7 @@ export class WorldRank {
     let late = false;
     const req = call<{ id: string; secret?: string; ticket: string; seed: number; modeId: string; bots: Difficulty[] }>(
       "/api/lb/ticket",
-      { method: "POST", body: JSON.stringify({ id: p.world.id || undefined, secret: p.world.secret || undefined, name: p.name, comp: 2, pts: p.rank.points }) },
+      { method: "POST", body: JSON.stringify({ id: p.world.id || undefined, secret: p.world.secret || undefined, name: p.name, comp: 3, pts: p.rank.points }) },
       15000,
     ).then((r) => {
       if (r.secret) {
@@ -203,6 +224,51 @@ export class WorldRank {
     if (r.points !== undefined) p.world.points = r.points;
     if (r.pos !== undefined) p.world.pos = r.pos ?? 0;
     this.persist();
+  }
+
+  /**
+   * Défi de la semaine : envoie la partie (le serveur la rejoue). Sans
+   * connexion, la meilleure est gardée et repartira au prochain passage.
+   */
+  async challengeSubmit(run: ChPending): Promise<ChallengeResult | null> {
+    let wait: ChPending | null = null;
+    try {
+      wait = JSON.parse(ls.get(CH_PENDING) ?? "null") as ChPending | null;
+    } catch {
+      /* rien */
+    }
+    if (!wait || wait.week !== run.week || run.score >= wait.score) ls.set(CH_PENDING, JSON.stringify(run));
+    return this.challengeFlush();
+  }
+  async challengeFlush(): Promise<ChallengeResult | null> {
+    const raw = ls.get(CH_PENDING);
+    if (!raw || !this.available) return null;
+    const p = this.profile();
+    try {
+      const run = JSON.parse(raw) as ChPending;
+      const r = await call<ChallengeResult & { id: string; secret?: string }>(
+        "/api/lb/challenge",
+        { method: "POST", body: JSON.stringify({ id: p.world.id || undefined, secret: p.world.secret || undefined, name: p.name, week: run.week, characterId: run.characterId, log: run.log }) },
+        30000,
+      );
+      if (ls.get(CH_PENDING) === raw) ls.set(CH_PENDING, null);
+      if (r.secret) {
+        p.world.id = r.id;
+        p.world.secret = r.secret;
+        ls.set(BACKUP, JSON.stringify({ id: r.id, secret: r.secret }));
+        this.persist();
+      }
+      return r;
+    } catch (e) {
+      const st = (e as { status?: number }).status;
+      // refusée pour de bon (semaine finie, partie invalide) : on l'oublie
+      if (st && st >= 400 && st < 500 && st !== 429 && ls.get(CH_PENDING) === raw) ls.set(CH_PENDING, null);
+      return null;
+    }
+  }
+  challengeBoard(): Promise<ChallengeBoard> {
+    const id = this.profile().world.id;
+    return call<ChallengeBoard>(`/api/lb/challenge?limit=50${id ? `&id=${encodeURIComponent(id)}` : ""}`);
   }
 
   async board(board: "week" | "all"): Promise<WorldBoard> {

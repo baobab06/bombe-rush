@@ -9,6 +9,7 @@ import { icon } from "./icons";
 import type { CatalogItem } from "../meta/catalog";
 import { EMOJI_FONT } from "../render/emote";
 import { Particles } from "../render/particles";
+import { drawPet } from "../render/pets";
 import { drawBomb } from "../render/sprites";
 import { drawPortrait } from "./thumbs";
 
@@ -31,6 +32,13 @@ export function drawItemArt(cv: HTMLCanvasElement, item: CatalogItem, wearer: We
       break;
     case "accessory":
       drawPortrait(cv, wearer.characterId, wearer.skinId, 1, 1.3, item.id, 0.9);
+      break;
+    case "pet":
+      ctx.fillStyle = "rgba(255,255,255,0.14)";
+      ctx.beginPath();
+      ctx.arc(cv.width / 2, cv.height / 2, Math.min(cv.width, cv.height) * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+      drawPet(ctx, cv.width / 2, cv.height * 0.8, Math.min(cv.width, cv.height) * 0.62, item.id, { t: 0.9 });
       break;
     case "trail":
       drawTrailArt(cv, item.id);

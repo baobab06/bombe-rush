@@ -9,12 +9,12 @@
  *  - seul au bout de l'attente : le serveur répond « solo » et le jeu lance
  *    une partie normale contre l'ordinateur, sur le téléphone.
  */
-import { QUICK_MAX_WAIT_S, type QueueKind, type ServerMsg } from "../src/net/protocol";
+import { QUICK_MAX_WAIT_S, QUICK_MODES, type QueueKind, type ServerMsg } from "../src/net/protocol";
 import type { Difficulty } from "../src/core/types";
 import type { Client, Lobby } from "./lobby";
 
 const DIFFS: Difficulty[] = ["easy", "normal", "hard", "expert"];
-const KINDS = ["comp", "classic", "chaos", "koth"];
+const KINDS = ["comp", ...QUICK_MODES];
 
 interface Entry {
   c: Client;

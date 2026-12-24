@@ -22,6 +22,7 @@ export interface LobbyPlayer {
   accessoryId?: string;
   trailId?: string;
   boomId?: string;
+  petId?: string;
   ready: boolean;
   connected: boolean;
   isHost: boolean;
@@ -60,10 +61,13 @@ export const QUICK_MAX_WAIT_S = 8;
  */
 export type QueueKind = string;
 /** modes jouables avec de vrais joueurs via JOUER (Compétition = l'un d'eux au hasard) */
-export const QUICK_MODES = ["classic", "chaos", "koth", "gold"];
+export const QUICK_MODES = ["classic", "chaos", "koth", "gold", "team", "potato"];
+/** Modes que les versions du jeu avant 1.23.0 ne connaissent pas : jamais proposés à un groupe où l'une d'elles joue. */
+export const NEW_MODES = ["team", "potato"];
+export const NEW_MODES_SINCE = "1.23.0";
 
 export type ClientMsg =
-  | { t: "hello"; v: number; token: string; name: string; characterId: string; skinId?: string; accessoryId?: string; trailId?: string; boomId?: string; app?: string }
+  | { t: "hello"; v: number; token: string; name: string; characterId: string; skinId?: string; accessoryId?: string; trailId?: string; boomId?: string; petId?: string; app?: string }
   | { t: "ping" }
   | { t: "createRoom" }
   | { t: "peek"; code: string }
@@ -71,7 +75,7 @@ export type ClientMsg =
   | { t: "leaveRoom" }
   | { t: "setReady"; ready: boolean }
   | { t: "setName"; name: string }
-  | { t: "setLook"; characterId: string; skinId?: string; accessoryId?: string; trailId?: string; boomId?: string }
+  | { t: "setLook"; characterId: string; skinId?: string; accessoryId?: string; trailId?: string; boomId?: string; petId?: string }
   | { t: "emote"; id: string }
   | { t: "setSettings"; modeId?: string; mapId?: string; fillBots?: boolean }
   | { t: "kick"; playerId: string }

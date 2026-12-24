@@ -140,6 +140,8 @@ export function isEquipped(p: Profile, id: string): boolean {
       return p.equipped.emotes.includes(id);
     case "boom":
       return p.equipped.boom === id;
+    case "pet":
+      return p.equipped.pet === id;
     case "title":
       return p.equipped.title === id;
     case "character":
@@ -183,6 +185,9 @@ export function equip(p: Profile, id: string, opts: { toggle?: boolean } = {}): 
     }
     case "boom":
       p.equipped.boom = id;
+      break;
+    case "pet":
+      p.equipped.pet = opts.toggle && p.equipped.pet === id ? null : id;
       break;
     case "title":
       p.equipped.title = id;

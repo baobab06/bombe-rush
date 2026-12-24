@@ -162,6 +162,14 @@ l'adresse du serveur (`src/net/config.ts`). Rien à réécrire.
 
 ---
 
+## 🥔 Nouveautés 1.23.0
+
+- **Équipes** (`team`) : 2 contre 2 à élimination ; **Patate chaude** (`potato`, `src/core/potato.ts`). Les versions du jeu avant
+  1.23.0 ne connaissent pas ces modes : le serveur ne les leur propose jamais (`NEW_MODES`, `src/net/protocol.ts`).
+- **Compagnons** (`src/core/pets.ts`, `src/meta/pets.ts`, `src/render/pets.ts`) : aucun effet en partie, bonus de fin de partie.
+- **Tour infinie** (`src/meta/tower.ts`) et **Défi de la semaine** (`src/meta/challenge.ts`) : onglets de l'Aventure
+  (`src/app/solo-screens.ts`). Le Défi est rejoué par le serveur (`/api/lb/challenge`), qui calcule lui-même le score.
+
 ## 🌍 Langues
 
 Le jeu est écrit en français ; il s'affiche aussi en anglais, espagnol, allemand, italien et portugais (Brésil).

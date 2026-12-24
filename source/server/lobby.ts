@@ -4,7 +4,7 @@
  * Ne connaît rien de la simulation : il délègue à GameRunner.
  */
 import { CHARACTERS } from "../src/core/characters";
-import { MODES } from "../src/core/modes";
+import { MODES, isTeamModeId } from "../src/core/modes";
 import { MAPS, RANDOM_MAP, mapAllows } from "../src/maps";
 import {
   MAX_ROOM_PLAYERS,
@@ -17,8 +17,12 @@ import {
   type ServerMsg,
 } from "../src/net/protocol";
 import { GameRunner } from "./game";
-import { QUICK_MODES } from "../src/net/protocol";
+import { NEW_MODES, NEW_MODES_SINCE, QUICK_MODES } from "../src/net/protocol";
 import type { Difficulty } from "../src/core/types";
+import { compareVersions } from "../src/net/update-policy";
+
+/** Cette version du jeu connaît-elle les modes récents ? */
+const knowsNew = (c: Client | undefined) => !!c?.app && compareVersions(c.app, NEW_MODES_SINCE) >= 0;
 
 export interface Client {
   token: string; // secret, sert à la reconnexion
@@ -29,6 +33,9 @@ export interface Client {
   accessoryId?: string;
   trailId?: string;
   boomId?: string;
+  petId?: string;
+  /** version du jeu */
+  app?: string;
   room: string | null;
   connected: boolean;
 }
@@ -82,6 +89,7 @@ export class Lobby {
         accessoryId: c.accessoryId,
         trailId: c.trailId,
         boomId: c.boomId,
+        petId: c.petId,
         ready: mb.ready,
         connected: mb.connected,
         isHost: mb.token === r.hostToken,
@@ -165,6 +173,7 @@ export class Lobby {
     const existing = r.members.find((mb) => mb.token === c.token);
     if (existing) return this.reconnect(c);
     if (r.game) return this.error(c.token, "in_game", "La partie a déjà commencé. Attends la fin de la manche.");
+    if (NEW_MODES.includes(r.modeId) && !knowsNew(c)) return this.error(c.token, "old_version", "Mets le jeu à jour pour jouer à ce mode.");
     if (r.members.length >= MAX_ROOM_PLAYERS) return this.error(c.token, "full", "La salle est pleine (4 joueurs).");
     if (c.room && c.room !== code) this.leave(c);
     r.members.push({ token: c.token, ready: false, connected: true, graceTimer: null });
@@ -232,6 +241,9 @@ export class Lobby {
     const r = this.roomOf(c);
     if (!r || r.game) return;
     if (r.hostToken !== c.token) return this.error(c.token, "not_host", "Seul l'hôte choisit le mode et la carte.");
+    if (s.modeId && NEW_MODES.includes(s.modeId) && r.members.some((mb) => !knowsNew(this.hooks.client(mb.token)))) {
+      return this.error(c.token, "old_version", "Un joueur de la salle doit mettre le jeu à jour pour ce mode.");
+    }
     if (s.modeId && MODES.some((m) => m.id === s.modeId && m.available && !m.hidden)) r.modeId = s.modeId;
     if (s.mapId && (s.mapId === RANDOM_MAP || MAPS.some((m) => m.id === s.mapId))) r.mapId = s.mapId;
     if (typeof s.fillBots === "boolean") r.fillBots = s.fillBots;
@@ -245,7 +257,7 @@ export class Lobby {
   blocker(r: Room): string | null {
     const humans = r.members.length;
     // Domination = 2 contre 2 : les places libres sont toujours complétées par des bots
-    const fill = r.fillBots || r.modeId === "koth";
+    const fill = r.fillBots || isTeamModeId(r.modeId);
     const total = fill ? Math.max(humans, MAX_ROOM_PLAYERS) : humans;
     if (total < 2) return "Invite au moins un ami (ou ajoute des bots).";
     const notReady = r.members.filter((m) => m.token !== r.hostToken && (!m.ready || !m.connected));
@@ -277,7 +289,8 @@ export class Lobby {
       c.room = r.code;
     }
     const ok = (id: string) => MODES.some((m) => m.id === id && m.available && !m.hidden);
-    const modes = QUICK_MODES.filter(ok);
+    // version ancienne dans le groupe : pas de mode qu'elle ne connaît pas
+    const modes = QUICK_MODES.filter((id) => ok(id) && (!NEW_MODES.includes(id) || group.every(knowsNew)));
     r.comp = kind === "comp" || undefined;
     r.modeId = !r.comp && ok(kind) ? kind : (modes[Math.floor(rnd() * modes.length)] ?? "classic");
     r.mapId = RANDOM_MAP;
@@ -291,7 +304,7 @@ export class Lobby {
   private launch(r: Room) {
     const seats = r.members.map((mb) => {
       const cl = this.hooks.client(mb.token)!;
-      return { token: cl.token, name: cl.name, characterId: cl.characterId, skinId: cl.skinId, accessoryId: cl.accessoryId, trailId: cl.trailId, boomId: cl.boomId };
+      return { token: cl.token, name: cl.name, characterId: cl.characterId, skinId: cl.skinId, accessoryId: cl.accessoryId, trailId: cl.trailId, boomId: cl.boomId, petId: cl.petId };
     });
     // deux joueurs avec le même personnage : le second reçoit un autre perso libre
     const taken = new Set<string>();
@@ -307,7 +320,7 @@ export class Lobby {
     }
     r.game = new GameRunner(
       seats,
-      { mapId: r.mapId, modeId: r.modeId, fillBots: r.fillBots || r.modeId === "koth", maxPlayers: MAX_ROOM_PLAYERS, spectators: !r.isPublic, botDifficulties: r.bots, plainBotNames: r.quick },
+      { mapId: r.mapId, modeId: r.modeId, fillBots: r.fillBots || isTeamModeId(r.modeId), maxPlayers: MAX_ROOM_PLAYERS, spectators: !r.isPublic, botDifficulties: r.bots, plainBotNames: r.quick },
       this.hooks.send,
       () => this.endGame(r),
     );

@@ -32,6 +32,7 @@ import { UpdateService, updateRoutes } from "./updates";
 import { LeaderboardService, leaderboardRoutes } from "./leaderboard";
 import { ReferralService, referralRoutes } from "./referral";
 import ANNOUNCE from "./announce.json";
+import { isVersion } from "../src/net/update-policy";
 import { migrate } from "../src/meta/save";
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -116,6 +117,8 @@ function onMessage(conn: WsConn, raw: string, state: { token: string | null; win
     c.accessoryId = cosm(msg.accessoryId);
     c.trailId = cosm(msg.trailId);
     c.boomId = cosm(msg.boomId);
+    c.petId = cosm(msg.petId);
+    c.app = isVersion(msg.app) ? msg.app : undefined;
     send(token, { t: "welcome", you: c.id, v: PROTOCOL_VERSION });
     if (c.room) lobby.reconnect(c);
     else send(token, { t: "room", room: null });
@@ -159,6 +162,7 @@ function onMessage(conn: WsConn, raw: string, state: { token: string | null; win
       c.accessoryId = cosm(msg.accessoryId);
       c.trailId = cosm(msg.trailId);
       c.boomId = cosm(msg.boomId);
+      c.petId = cosm(msg.petId);
       lobby.updateProfile(c);
       break;
     case "setSettings":

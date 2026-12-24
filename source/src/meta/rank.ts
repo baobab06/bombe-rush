@@ -97,8 +97,7 @@ export function compStake(points: number): StakeId {
   return b[1] as StakeId;
 }
 /** Mode de jeu tiré au hasard. */
-export function compMode(rand: () => number = Math.random): string {
-  const m = RANK_RULES.modes;
+export function compMode(rand: () => number = Math.random, m: string[] = RANK_RULES.modes): string {
   return m[Math.min(m.length - 1, Math.floor(rand() * m.length))];
 }
 

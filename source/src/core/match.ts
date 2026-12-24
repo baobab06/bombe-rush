@@ -1,5 +1,6 @@
 import { AdventureState, type AdventureRules } from "./adventure";
 import { CHAIN, FREEZE, REMOTE, SHOCK, THROW, TOXIC, bigRange, type BombRules } from "./bombs";
+import { POTATO_RULES } from "./potato";
 import { SpecialSpawner, clearAbilities, refuseReason } from "./specials";
 import { BONUSES } from "./bonuses";
 import { DIRS, Grid } from "./grid";
@@ -89,6 +90,8 @@ export class Match {
   hill: import("./hill").HillState | null = null;
   /** état du mode Ruée vers l'or (null sinon) */
   gold: import("./gold").GoldState | null = null;
+  /** état du mode Patate chaude (null sinon) */
+  potato: import("./potato").PotatoState | null = null;
   /** mode Entraînement (tutoriel) */
   training: import("./training").TrainingState | null = null;
   /**
@@ -127,6 +130,7 @@ export class Match {
         accessoryId: slot.accessoryId,
         trailId: slot.trailId,
         boomId: slot.boomId,
+        petId: slot.petId,
         isBot: slot.isBot,
         difficulty: slot.difficulty,
         alive: true,
@@ -188,7 +192,12 @@ export class Match {
   setTeams(): void {
     this.teams = this.players.map((p) => p.id % 2);
     const plan = this.config.map.teamSpawns;
-    if (!plan) return;
+    if (!plan) {
+      // carte sans départs d'équipe : rouges sur les départs de gauche, bleus à droite
+      const spots = this.players.map((p) => [p.x, p.y] as [number, number]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      for (const p of [...this.players].sort((a, b) => this.teams![a.id] - this.teams![b.id] || a.id - b.id)) [p.x, p.y] = spots.shift()!;
+      return;
+    }
     const w = this.grid.w;
     for (const team of [0, 1]) {
       const members = this.players.filter((p) => this.teams![p.id] === team);
@@ -234,6 +243,14 @@ export class Match {
   /** modes où l'on réapparaît (Domination, Ruée vers l'or) : la partie se joue aux points */
   get respawns(): boolean {
     return !!(this.hill || this.gold);
+  }
+  /** Un joueur éliminé doit-il attendre la fin de la partie pour connaître son résultat ? (réapparition, équipe encore en jeu) */
+  get waitsForEnd(): boolean {
+    return this.respawns || !!this.teams;
+  }
+  /** Camps encore debout : équipes, ou joueurs quand c'est chacun pour soi. */
+  get sidesLeft(): number {
+    return this.teams ? new Set(this.players.filter((p) => p.alive).map((p) => this.teams![p.id])).size : this.aliveCount;
   }
   get aliveCount(): number {
     return this.players.reduce((n, p) => n + (p.alive ? 1 : 0), 0);
@@ -316,7 +333,7 @@ export class Match {
 
   /** Vitesse réelle du moment (Chaos, gel) ; la vitesse de base du joueur n'est jamais modifiée. */
   effectiveSpeed(p: PlayerState): number {
-    return p.speed * this.speedMul * (p.slowTime > 0 ? 1 - FREEZE.slow : 1);
+    return p.speed * this.speedMul * (this.potato?.holder === p.id ? POTATO_RULES.speed : 1) * (p.slowTime > 0 ? 1 - FREEZE.slow : 1);
   }
 
   /** Déplacement seul (glace et vitesse comprises) : sert aussi à la prédiction en ligne. */
@@ -1008,6 +1025,11 @@ export class Match {
           this.events.push({ t: "shieldBlocked", player: p.id });
         continue;
       }
+      // Patate chaude : les bombes étourdissent, elles n'éliminent pas
+      if (this.potato) {
+        if (p.stunTime <= 0 && p.stunImmune <= 0) this.stun(p, g.fireOwner[i], POTATO_RULES.stun);
+        continue;
+      }
       // équipes : pas de tir ami (ses propres bombes restent dangereuses)
       if (this.sameTeam(p.id, g.fireOwner[i])) continue;
       this.kill(p, g.fireOwner[i]);
@@ -1245,7 +1267,7 @@ export class Match {
         return;
       }
       // Roi de la colline : on réapparaît, la partie se joue aux points
-      const done = this.hill ? this.hill.reached || this.timeLeft <= 0 : this.gold ? this.timeLeft <= 0 : this.aliveCount <= 1 || this.timeLeft <= 0;
+      const done = this.hill ? this.hill.reached || this.timeLeft <= 0 : this.gold ? this.timeLeft <= 0 : this.sidesLeft <= 1 || this.timeLeft <= 0;
       if (done) {
         this.endOfRoundCleanup();
         this.phase = "ending";
@@ -1275,6 +1297,14 @@ export class Match {
         return { id: p.id, place, alive: p.alive, decided: over };
       });
     }
+    if (this.teams) {
+      // Équipes : les gagnants partagent la 1re place, les perdants la suivante ; connu à la fin
+      const up = (id: number) => (over && this.winnerId < 0 ? true : over ? this.teams![id] === this.teams![this.winnerId] : this.players.some((p) => p.alive && this.teams![p.id] === this.teams![id]));
+      const wins = this.players.filter((p) => up(p.id)).length;
+      return [...this.players]
+        .sort((a, b) => Number(up(b.id)) - Number(up(a.id)) || this.teams![a.id] - this.teams![b.id] || a.id - b.id)
+        .map((p) => ({ id: p.id, place: up(p.id) ? 1 : wins + 1, alive: p.alive, decided: over }));
+    }
     const ranked = [...this.players].sort((a, b) => {
       if (a.alive !== b.alive) return a.alive ? -1 : 1;
       if (a.alive) return a.id - b.id;
@@ -1293,7 +1323,7 @@ export class Match {
     this.endOfRoundCleanup();
     const alive = this.players.filter((p) => p.alive);
     for (const p of alive) p.stats.survivalTime = this.time;
-    this.winnerId = this.adv ? (this.adv.won ? 0 : -1) : this.hill ? this.hill.leader() : this.gold ? this.gold.leader() : alive.length === 1 ? alive[0].id : -1;
+    this.winnerId = this.adv ? (this.adv.won ? 0 : -1) : this.hill ? this.hill.leader() : this.gold ? this.gold.leader() : alive.length && this.sidesLeft === 1 ? alive[0].id : -1;
     for (const st of this.standings()) this.players[st.id].place = st.place;
     this.events.push({ t: "matchEnd", winner: this.winnerId });
   }

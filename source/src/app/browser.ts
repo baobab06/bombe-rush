@@ -9,6 +9,7 @@ import { CHARACTERS, RARITY_LABEL, RARITY_ORDER, getCharacter } from "../core/ch
 import { CATALOG, getItem, isBuyable, type CatalogItem, type ItemKind } from "../meta/catalog";
 import { rankStepFor, unlockText } from "../meta/unlocks";
 import { countOwned, equip, equippedSkin, featured, isEquipped, owns, priceOf } from "../meta/store";
+import { PET_LEVEL_MAX, perkTexts, petState, petXpNeed } from "../meta/pets";
 import { icon } from "../ui/icons";
 import { itemCard } from "../ui/items";
 import { Stage } from "../ui/stage";
@@ -18,16 +19,16 @@ import { renderBank } from "./bank";
 import { confirmPurchase } from "./purchase";
 
 /** Onglets regroupés (moins d'onglets) : persos + skins, « style » = accessoires + effets + bombes. */
-type Group = "persos" | "style" | "emote" | "title";
+type Group = "persos" | "pet" | "style" | "emote";
 type Tab = "featured" | "bank" | Group;
 const GROUPS: { id: Group; label: string; ic: string; kinds: ItemKind[] }[] = [
   { id: "persos", label: "Persos", ic: "🦊", kinds: ["character", "skin"] },
+  { id: "pet", label: "Compagnons", ic: "🐾", kinds: ["pet"] },
   { id: "style", label: "Style", ic: "✨", kinds: ["accessory", "trail", "boom"] },
-  { id: "emote", label: "Emotes", ic: "😀", kinds: ["emote"] },
-  { id: "title", label: "Titres", ic: "🏷️", kinds: ["title"] },
+  { id: "emote", label: "Emotes", ic: "😀", kinds: ["emote", "title"] },
 ];
 const groupOf = (k: ItemKind): Group => GROUPS.find((g) => g.kinds.includes(k))?.id ?? "persos";
-const KIND_HEAD: Partial<Record<ItemKind, string>> = { accessory: "🎩 Accessoires", trail: "👣 Effets", boom: "💥 Bombes" };
+const KIND_HEAD: Partial<Record<ItemKind, string>> = { accessory: "🎩 Accessoires", trail: "👣 Effets", boom: "💥 Bombes", emote: "😀 Emotes", title: "🏷️ Titres" };
 /** ancien nom d'onglet (catégorie) → onglet regroupé */
 function normTab(t: string): Tab {
   if (t === "featured" || t === "bank" || GROUPS.some((g) => g.id === t)) return t as Tab;
@@ -216,7 +217,7 @@ export class ItemBrowser {
     let lastKind: ItemKind | null = null;
     this.items().forEach((it, i) => {
       // « Style » : petit titre à chaque sorte d'objet (accessoires, effets, bombes)
-      if (this.tab === "style" && it.kind !== lastKind && KIND_HEAD[it.kind]) {
+      if ((this.tab === "style" || (this.tab === "emote" && this.mode === "collection")) && it.kind !== lastKind && KIND_HEAD[it.kind]) {
         const h = document.createElement("div");
         h.className = "featured-head kind-head";
         h.style.gridColumn = "1 / -1";
@@ -236,7 +237,7 @@ export class ItemBrowser {
           deal: pr.deal,
           affordable: p.coins >= pr.price || (!!pr.bombers && p.bombers >= pr.bombers),
           bombers: this.mode === "shop" && !it.exclusive ? pr.bombers : undefined,
-          sub: it.exclusive && !own ? (it.exclusive === "rank" ? "🏆 Compétition" : it.exclusive === "pass" ? "⭐ Pass" : it.exclusive === "adventure" ? "🗺️ Aventure" : it.exclusive === "advent" ? "🎄 Noël" : "🔒 Exclusif") : it.kind === "skin" && (this.tab === "featured" || this.mode === "collection") ? getCharacter(it.characterId!).name : undefined,
+          sub: it.exclusive && !own ? (it.exclusive === "rank" ? "🏆 Compétition" : it.exclusive === "pass" ? "⭐ Pass" : it.exclusive === "adventure" ? "🗺️ Aventure" : it.exclusive === "tower" ? "🗼 Tour" : it.exclusive === "advent" ? "🎄 Noël" : "🔒 Exclusif") : it.kind === "pet" ? `Niv. ${petState(p, it.id).level}` : it.kind === "skin" && (this.tab === "featured" || this.mode === "collection") ? getCharacter(it.characterId!).name : undefined,
           isNew: !!feat && !p.seen.includes(it.id) && !it.free,
           dim: this.mode === "collection" ? undefined : false,
           big: !!feat && i === 0,
@@ -277,7 +278,8 @@ export class ItemBrowser {
     this.stage.setMode("idle");
     this.stage.showEmote(null);
     this.stage.boomPreview = null;
-    this.stage.set({ characterId: p.characterId, skinId: equippedSkin(p, p.characterId), accessoryId: p.equipped.accessory, trailId: p.equipped.trail }, "legend");
+    this.stage.petPreview = false;
+    this.stage.set({ characterId: p.characterId, skinId: equippedSkin(p, p.characterId), accessoryId: p.equipped.accessory, trailId: p.equipped.trail, petId: p.equipped.pet }, "legend");
     this.rarEl.textContent = "Monnaie premium";
     this.rarEl.dataset.r = "epic";
     this.nameEl.innerHTML = `<i class="bomber"></i> ${fmt(p.bombers)} bombers`;
@@ -304,6 +306,7 @@ export class ItemBrowser {
     this.stage.setMode(it.kind === "trail" ? "run" : "idle");
     this.stage.showEmote(null);
     this.stage.boomPreview = it.kind === "boom" ? it.id : null;
+    this.stage.petPreview = it.kind === "pet";
     switch (it.kind) {
       case "skin":
         this.stage.set({ characterId: it.characterId!, skinId: it.id, trailId: p.equipped.trail }, it.rarity);
@@ -314,22 +317,36 @@ export class ItemBrowser {
       case "accessory":
         this.stage.set({ characterId: p.characterId, skinId: skin, accessoryId: it.id, trailId: p.equipped.trail }, it.rarity);
         break;
+      case "pet":
+        this.stage.set({ characterId: p.characterId, skinId: skin, accessoryId: p.equipped.accessory, trailId: p.equipped.trail, petId: it.id }, it.rarity);
+        break;
       case "trail":
         this.stage.set({ characterId: p.characterId, skinId: skin, accessoryId: p.equipped.accessory, trailId: it.id }, it.rarity);
         break;
       case "emote":
-        this.stage.set({ characterId: p.characterId, skinId: skin, accessoryId: p.equipped.accessory, trailId: p.equipped.trail }, it.rarity);
+        this.stage.set({ characterId: p.characterId, skinId: skin, accessoryId: p.equipped.accessory, trailId: p.equipped.trail, petId: p.equipped.pet }, it.rarity);
         this.stage.showEmote(it.id, true);
         break;
       case "boom":
       case "title":
-        this.stage.set({ characterId: p.characterId, skinId: skin, accessoryId: p.equipped.accessory, trailId: p.equipped.trail }, it.rarity);
+        this.stage.set({ characterId: p.characterId, skinId: skin, accessoryId: p.equipped.accessory, trailId: p.equipped.trail, petId: p.equipped.pet }, it.rarity);
         break;
     }
     this.rarEl.textContent = RARITY_LABEL[it.rarity];
     this.rarEl.dataset.r = it.rarity;
     this.nameEl.textContent = it.kind === "skin" ? `${getCharacter(it.characterId!).name} ${it.name}` : it.name;
     this.descEl.textContent = it.desc;
+    if (it.kind === "pet") {
+      // niveau, expérience et bonus (celui du niveau maximum pour donner envie)
+      const st = petState(p, it.id);
+      const max = st.level >= PET_LEVEL_MAX;
+      const now = perkTexts(it.id, st.level);
+      const best = perkTexts(it.id, PET_LEVEL_MAX);
+      this.descEl.insertAdjacentHTML(
+        "beforeend",
+        `<span class="pet-lv"><b>Niv. ${st.level}</b><span class="xpbar"><i style="width:${max ? 100 : (st.xp / petXpNeed(st.level)) * 100}%"></i></span><small>${max ? "MAX" : `${st.xp} / ${petXpNeed(st.level)}`}</small></span><span class="pet-perks">${now.map((x) => `<b>${x}</b>`).join("")}</span>${max ? "" : `<small class="how"><span>Niveau ${PET_LEVEL_MAX} :</span> <span>${best.join("</span> <span>")}</span></small>`}`,
+      );
+    }
     if (this.mode === "collection" || (it.exclusive && !owns(p, it.id))) {
       const how = owns(p, it.id) ? "✔ Possédé" : `Comment l'obtenir : ${unlockText(it.id)}`;
       this.descEl.insertAdjacentHTML("beforeend", `<br><small class="how">${how}</small>`);
@@ -348,7 +365,7 @@ export class ItemBrowser {
     const eq = own && isEquipped(p, it.id);
     const charLocked = it.kind === "skin" && !p.ownedCharacters.includes(it.characterId!);
     if (own) {
-      if (eq && (it.kind === "accessory" || (it.kind === "emote" && p.equipped.emotes.length > 1))) {
+      if (eq && (it.kind === "accessory" || it.kind === "pet" || (it.kind === "emote" && p.equipped.emotes.length > 1))) {
         btn.classList.add("btn-ghost");
         btn.innerHTML = `<span>RETIRER</span>`;
         btn.addEventListener("click", () => this.doEquip(it, true));

@@ -4,6 +4,7 @@ import { RULES } from "../core/rules";
 import { TILE, type Difficulty, type InputCmd, type PlayerState } from "../core/types";
 import { Rng } from "../core/rng";
 import { HILL_RULES } from "../core/hill";
+import { POTATO_RULES } from "../core/potato";
 import { blastCells, computeDanger, type DangerMap } from "./danger";
 
 /**
@@ -216,6 +217,8 @@ export class BotBrain {
     // en équipes : le feu d'un coéquipier ne blesse pas, on ne le fuit pas
     const danger = computeDanger(m, undefined, p.id);
     const sloppy = this.rng.chance(this.prof.mistake);
+    // Patate chaude : celui qui la tient fonce sur quelqu'un, le reste attendra
+    if (m.potato && m.potato.holder === p.id && this.chaseWithPotato(m, p)) return;
 
     // 0. Temps de réaction : une menace toute nouvelle n'est remarquée qu'après reactDelay
     if (danger.start[myIdx] === Infinity) this.dangerSince = -1;
@@ -259,6 +262,9 @@ export class BotBrain {
 
     // 2. Ma case est sûre. Chemin en cours encore valable ?
     if (this.path.length && !this.pathSafe(m, p, danger, this.path) && !sloppy) this.path = [];
+
+    // Patate chaude : le porteur approche, on file
+    if (m.potato && this.dodgePotato(m, p, danger)) return;
 
     // 2 bis. Bombe à lancer : un adversaire à portée de lancer ?
     if (this.planThrow(m, p)) return;
@@ -349,6 +355,71 @@ export class BotBrain {
     this.path = path;
     this.goldGoal = path[path.length - 1];
     this.lastDecision = "gold";
+    return true;
+  }
+
+  // ------------------------------------------------------------ Patate chaude
+  /** Distance de marche depuis une case (murs, caisses et bombes bloquent). */
+  private walk(m: Match, from: number): Int16Array {
+    const g = m.grid;
+    const d = new Int16Array(g.w * g.h).fill(-1);
+    d[from] = 0;
+    const q = [from];
+    for (let k = 0; k < q.length; k++) {
+      const x = q[k] % g.w;
+      const y = Math.floor(q[k] / g.w);
+      for (const [dx, dy] of DIRS) {
+        if (g.blocksMove(x + dx, y + dy)) continue;
+        const n = g.idx(x + dx, y + dy);
+        if (d[n] >= 0 || g.bombAt[n] >= 0) continue;
+        d[n] = d[q[k]] + 1;
+        q.push(n);
+      }
+    }
+    return d;
+  }
+
+  /** Avec la patate : chemin le plus court vers un joueur à qui la donner. */
+  private chaseWithPotato(m: Match, p: PlayerState): boolean {
+    // les plus faibles hésitent de temps en temps
+    if (this.prof.wander > 0 && this.rng.chance(this.prof.wander * 0.8)) return true;
+    const g = m.grid;
+    const cells = new Set(m.players.filter((o) => m.potato!.canGive(o.id)).map((o) => g.idx(Math.floor(o.x), Math.floor(o.y))));
+    const calm: DangerMap = { start: new Float32Array(g.w * g.h).fill(Infinity), end: new Float32Array(g.w * g.h) };
+    const path = this.bfs(m, p, calm, 0, 60, (i) => cells.has(i));
+    if (!path) return false;
+    this.path = path;
+    this.lastDecision = "potato-chase";
+    return true;
+  }
+
+  /** Sans la patate : s'éloigner du porteur (jamais dans un cul-de-sac), avec une bombe pour l'étourdir. */
+  private dodgePotato(m: Match, p: PlayerState, danger: DangerMap): boolean {
+    const pt = m.potato!;
+    const h = m.players[pt.holder];
+    if (!h?.alive || (pt.from === p.id && pt.noBack > POTATO_RULES.noBack / 2)) return false;
+    const g = m.grid;
+    const here = g.idx(Math.floor(p.x), Math.floor(p.y));
+    const far = this.walk(m, g.idx(Math.floor(h.x), Math.floor(h.y)));
+    const see = 3 + Math.round(this.prof.aggression * 4);
+    if (far[here] < 0 || far[here] > see) return false;
+    if (far[here] <= 1 && p.shieldCharges > 0 && p.shieldTime <= 0) this.wantShield = true;
+    if (this.prof.wander > 0 && this.rng.chance(this.prof.wander * 0.5)) return true;
+    if (far[here] <= 3 && p.activeBombs < p.maxBombs && p.bombCooldown <= 0 && g.bombAt[here] < 0 && this.rng.chance(this.prof.aggression * 0.35) && this.placeIfEscapable(m, p, false)) return true;
+    let best = here;
+    let score = far[here] + this.exits(m, here) * 0.7;
+    this.bfs(m, p, danger, this.prof.margin, 9, (i, n) => {
+      if (danger.start[i] !== Infinity || (far[i] >= 0 && n.dist >= far[i])) return false;
+      const s = (far[i] < 0 ? 14 : Math.min(far[i], 14)) + this.exits(m, i) * 0.7 - n.dist * 0.25;
+      if (s > score + 0.01) {
+        score = s;
+        best = i;
+      }
+      return false;
+    });
+    this.lastDecision = "potato-dodge";
+    const path = best === here ? [] : this.bfs(m, p, danger, this.prof.margin, 9, (i) => i === best);
+    if (path) this.path = path;
     return true;
   }
 

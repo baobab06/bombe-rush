@@ -39,6 +39,8 @@ export interface PlayerSlot {
   trailId?: string;
   /** effet d'explosion équipé (cosmétique) */
   boomId?: string;
+  /** compagnon qui suit le joueur (affichage seulement) */
+  petId?: string;
   isBot: boolean;
   difficulty?: Difficulty;
   /** identifiant réseau/compte, plus tard */
@@ -62,6 +64,7 @@ export interface PlayerState {
   trailId?: string;
   /** effet d'explosion équipé (cosmétique) */
   boomId?: string;
+  petId?: string;
   isBot: boolean;
   difficulty?: Difficulty;
   alive: boolean;
@@ -219,6 +222,10 @@ export type SimEvent =
   | { t: "goldPick"; player: number; value: number; x: number; y: number }
   | { t: "goldDrop"; player: number; amount: number; x: number; y: number }
   | { t: "goldRush" }
+  /** Patate chaude : nouvelle patate, passée de l'un à l'autre, elle explose */
+  | { t: "potatoNew"; player: number; fuse: number }
+  | { t: "potatoPass"; from: number; to: number; x: number; y: number }
+  | { t: "potatoBoom"; player: number; x: number; y: number }
   /** Aventure : le boss perd un cœur */
   | { t: "bossHit"; player: number; hp: number; killer: number; x: number; y: number }
   /** Aventure : objectif réussi ou raté */

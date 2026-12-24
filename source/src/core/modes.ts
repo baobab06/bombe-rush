@@ -3,6 +3,7 @@ import type { BombRules } from "./bombs";
 import { ChaosDirector } from "./chaos";
 import { HillState } from "./hill";
 import { GoldState } from "./gold";
+import { PotatoState } from "./potato";
 import { TrainingState } from "./training";
 import type { SpecialSpawnConfig } from "./specials";
 
@@ -20,6 +21,8 @@ export interface ModeDef {
   emoji?: string;
   /** mode interne (entraînement du tutoriel) : jamais proposé dans les menus ni en ligne */
   hidden?: boolean;
+  /** 2 contre 2 : toujours 4 joueurs, victoire d'équipe */
+  team?: boolean;
   /** pas de fin de partie (entraînement) */
   endless?: boolean;
   /** false : pas de mort subite (murs qui tombent) dans ce mode */
@@ -69,6 +72,7 @@ export const MODES: ModeDef[] = [
     tagline: "2 contre 2 : tenez la zone en équipe. Première équipe à 25 points !",
     available: true,
     emoji: "👑",
+    team: true,
     suddenDeath: false,
     // 2 contre 2 : bombes plus lisibles (mèche 2,5 s, portée 2, explosion brève)
     bombRules: { fuse: 2.5, warn: 0.8, startRange: 2, startBombs: 1, fireDuration: 0.4, cooldown: 0.5 },
@@ -108,6 +112,34 @@ export const MODES: ModeDef[] = [
     },
   },
   {
+    id: "team",
+    name: "Équipes",
+    emoji: "🤝",
+    tagline: "2 contre 2 : la dernière équipe debout gagne.",
+    available: true,
+    team: true,
+    specials: { firstAt: 10, interval: [10, 15], chance: 0.7, maxOnBoard: 2 },
+    onStart(m) {
+      if (m.players.length >= 2) m.setTeams();
+    },
+  },
+  {
+    id: "potato",
+    name: "Patate chaude",
+    emoji: "🥔",
+    tagline: "Touche un autre joueur pour lui refiler la patate avant qu'elle explose !",
+    available: true,
+    suddenDeath: false,
+    // ici les bombes étourdissent : pas de capacités
+    specials: null,
+    onStart(m) {
+      m.potato = new PotatoState(m);
+    },
+    onTick(m) {
+      m.potato?.update();
+    },
+  },
+  {
     id: "training",
     name: "Entraînement",
     tagline: "Apprends à bouger, poser des bombes et ramasser des bonus, sans risque.",
@@ -126,6 +158,9 @@ export const MODES: ModeDef[] = [
     },
   },
 ];
+
+/** Mode en équipes (2 contre 2) ? */
+export const isTeamModeId = (id: string | undefined): boolean => !!MODES.find((m) => m.id === id)?.team;
 
 export function getMode(id: string): ModeDef {
   return MODES.find((m) => m.id === id) ?? MODES[0];

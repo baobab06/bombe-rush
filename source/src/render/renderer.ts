@@ -7,6 +7,7 @@ import { EMOTE_DURATION, drawEmoteBubble } from "./emote";
 import { RULES, TEAM_COLORS } from "../core/rules";
 import { BIG, FREEZE, SHOCK, THROW, TOXIC } from "../core/bombs";
 import { TERRAIN, TILE, type SimEvent } from "../core/types";
+import { drawPet } from "./pets";
 import { Particles } from "./particles";
 import {
   BONUS_COLORS,
@@ -101,6 +102,8 @@ export class Renderer {
   private trailAt = new Map<number, number>();
   private landed = new Map<number, number>();
   private boomAt = -10;
+  /** position des compagnons (ils suivent avec un peu de retard) */
+  private pets = new Map<number, { x: number; y: number; face: number }>();
   private pfx = new Map<number, PlayerFx>();
   private ambientAcc = 0;
   localPlayer = -1;
@@ -129,6 +132,7 @@ export class Renderer {
     this.trailAt.clear();
     this.landed.clear();
     this.pfx.clear();
+    this.pets.clear();
     this.shake = 0;
     this.flash = 0;
     this.groundKey = "";
@@ -312,6 +316,26 @@ export class Renderer {
             P.spawn("ring", sp.x, sp.y, { life: 0.3, size: 0.45, color: "#ffe45c" });
             if (e.player === this.localPlayer) P.text(sp.x, sp.y - 0.9, "PARALYSÉ !", "#7fd4ff");
           }
+          break;
+        }
+        case "potatoPass": {
+          const a = m.players[e.from];
+          const b = m.players[e.to];
+          if (a && b) this.links.push({ x: a.x - 0.5, y: a.y - 1.3, toX: b.x - 0.5, toY: b.y - 1.3, at: this.time, delay: 0.12, color: "#ff8a2a" });
+          this.callout(e.x, e.y - 0.6, "TIENS !", "#ffb347", e.from === this.localPlayer || e.to === this.localPlayer);
+          break;
+        }
+        case "potatoBoom": {
+          P.explosion(e.x, e.y);
+          this.callout(e.x, e.y - 0.5, "BOUM!", "#ff6a2b", true);
+          P.spawn("ring", e.x, e.y, { life: 0.5, size: 1.8, color: "#ffb347" });
+          // éclats de patate
+          for (let k = 0; k < 16; k++) {
+            const a = (k / 16) * Math.PI * 2;
+            P.spawn("spark", e.x, e.y, { vx: Math.cos(a) * 4.5, vy: Math.sin(a) * 4.5, vz: 3 + Math.random() * 3, life: 0.6, size: 0.12, color: k % 2 ? "#e9b872" : "#a86a32" });
+          }
+          this.shake = Math.min(1, this.shake + 0.6);
+          this.flash = Math.min(0.32, this.flash + 0.2);
           break;
         }
         case "blockDestroyed": {
@@ -955,6 +979,7 @@ export class Renderer {
       // joueurs de la rangée, triés en profondeur
       rows[y].sort((a, b) => py(a) - py(b));
       for (const id of rows[y]) {
+        this.drawFollower(m, id, px(id), py(id), dt);
         this.drawPlayer(m, id, px(id), py(id));
         // Roi de la colline : couronne au-dessus de celui qui marque
         if (m.hill && m.hill.holder === id) {
@@ -977,6 +1002,8 @@ export class Renderer {
     if (this.shocks.length) this.drawShocks(m);
     // bombes gelantes : givre sur les cases touchées, qui fond doucement
     if (this.frosts.length) this.drawFrosts(m);
+    // Patate chaude : au-dessus de la tête de celui qui la tient
+    if (m.potato && m.potato.holder >= 0 && m.players[m.potato.holder]?.alive) this.drawPotato(px(m.potato.holder), py(m.potato.holder), m.potato.fuse, m.potato.total, m.potato.holder === this.localPlayer);
     // réaction en chaîne : étincelles entre les bombes
     if (this.links.length) this.drawLinks();
     // mots « arcade » (au-dessus de tout, très brefs)
@@ -1175,6 +1202,86 @@ export class Renderer {
     ctx.strokeText(text, 0, 0);
     ctx.fillStyle = color;
     ctx.fillText(text, 0, 0);
+    ctx.restore();
+  }
+
+  /** La patate brûlante : elle rougit, tremble et gonfle quand la mèche arrive au bout ; secondes affichées. */
+  private drawPotato(x: number, y: number, fuse: number, total: number, mine: boolean) {
+    const ctx = this.ctx;
+    const s = this.s;
+    const t = this.time;
+    const hot = 1 - Math.max(0, Math.min(1, fuse / total));
+    const rush = fuse < 4 ? 1 - fuse / 4 : 0;
+    const cx = x * s;
+    const gy = y * s;
+    ctx.save();
+    // cercle rouge au sol : on voit tout de suite qui fuir
+    ctx.strokeStyle = `rgba(255,70,40,${0.55 + 0.4 * Math.abs(Math.sin(t * (4 + rush * 14)))})`;
+    ctx.lineWidth = Math.max(2, s * 0.07);
+    ctx.beginPath();
+    ctx.ellipse(cx, gy + s * 0.32, s * 0.5, s * 0.19, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    // au-dessus de la tête, ou en dessous si elle sortait de l'écran
+    const above = this.oy + gy - s * 1.75 > 0;
+    const cy = (above ? gy - s * 1.2 : gy + s * 0.95) + Math.sin(t * 5) * s * 0.04;
+    const r = s * (0.27 + 0.05 * rush * (0.5 + 0.5 * Math.sin(t * 24)));
+    ctx.translate(cx + (rush ? Math.sin(t * 60) * s * 0.02 * rush : 0), cy);
+    // lueur
+    const gl = ctx.createRadialGradient(0, 0, r * 0.4, 0, 0, r * 2.1);
+    gl.addColorStop(0, `rgba(255,120,30,${0.35 + hot * 0.45})`);
+    gl.addColorStop(1, "rgba(255,60,0,0)");
+    ctx.fillStyle = gl;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 2.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.save();
+    ctx.rotate(-0.3 + Math.sin(t * 3) * 0.08);
+    const body = ctx.createRadialGradient(-r * 0.4, -r * 0.5, r * 0.1, 0, 0, r * 1.5);
+    const warm = (a: number, b: number) => Math.round(a + (b - a) * hot);
+    body.addColorStop(0, `rgb(${warm(250, 255)},${warm(214, 190)},${warm(150, 110)})`);
+    body.addColorStop(1, `rgb(${warm(168, 226)},${warm(106, 50)},${warm(50, 24)})`);
+    ctx.fillStyle = body;
+    ctx.strokeStyle = "#3a1c0a";
+    ctx.lineWidth = Math.max(1.5, s * 0.045);
+    ctx.beginPath();
+    ctx.moveTo(-r * 1.3, r * 0.1);
+    ctx.bezierCurveTo(-r * 1.35, -r * 0.9, -r * 0.3, -r * 1.05, r * 0.3, -r * 0.8);
+    ctx.bezierCurveTo(r * 1.25, -r * 0.6, r * 1.45, r * 0.5, r * 0.75, r * 0.85);
+    ctx.bezierCurveTo(r * 0.1, r * 1.15, -r * 1.2, r * 1.05, -r * 1.3, r * 0.1);
+    ctx.fill();
+    ctx.stroke();
+    // petits « yeux » de pomme de terre
+    ctx.fillStyle = "rgba(70,30,10,0.55)";
+    for (const [dx, dy] of [[-0.75, -0.2], [0.55, -0.45], [0.1, 0.62], [0.85, 0.3]]) {
+      ctx.beginPath();
+      ctx.ellipse(dx * r, dy * r, r * 0.13, r * 0.07, 0.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    // mèche qui raccourcit, avec son étincelle
+    const len = r * (0.35 + 0.75 * (fuse / total));
+    ctx.strokeStyle = "#3a1c0a";
+    ctx.lineWidth = Math.max(1.5, s * 0.05);
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(r * 0.35, -r * 0.8);
+    ctx.quadraticCurveTo(r * 0.5, -r * 0.8 - len * 0.7, r * 0.5 + len * 0.6, -r * 0.8 - len);
+    ctx.stroke();
+    ctx.fillStyle = Math.floor(t * 16) % 2 ? "#fff3a0" : "#ff7a1a";
+    ctx.beginPath();
+    ctx.arc(r * 0.5 + len * 0.6, -r * 0.8 - len, r * (0.2 + 0.08 * Math.sin(t * 40)), 0, Math.PI * 2);
+    ctx.fill();
+    // secondes restantes
+    ctx.font = `900 ${Math.round(r * (mine || fuse < 5 ? 1.35 : 1.15))}px "Baloo 2", system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = Math.max(3, r * 0.32);
+    ctx.strokeStyle = "#1b1c33";
+    const n = String(Math.max(1, Math.ceil(fuse)));
+    ctx.strokeText(n, 0, r * 0.1);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(n, 0, r * 0.1);
     ctx.restore();
   }
 
@@ -1391,6 +1498,28 @@ export class Renderer {
 
   /** dernier coup reçu par le boss (Aventure) */
   private bossHitAt = -10;
+
+  /** Compagnon : il trottine derrière son maître, plus petit et un peu transparent pour ne rien cacher. */
+  private drawFollower(m: Match, id: number, x: number, y: number, dt: number) {
+    const p = m.players[id];
+    if (!p.petId || m.adv?.bossId === id) return;
+    let f = this.pets.get(id);
+    if (!f || Math.hypot(f.x - x, f.y - y) > 3) this.pets.set(id, (f = { x: x - 0.4, y: y + 0.12, face: 1 }));
+    // place visée : derrière quand il court, à côté sinon
+    const tx = x - (p.moving ? p.faceX * 0.55 : 0.42 * f.face);
+    const ty = y - (p.moving ? p.faceY * 0.5 : -0.12);
+    const k = 1 - Math.exp(-dt * 9);
+    const dx = tx - f.x;
+    f.x += dx * k;
+    f.y += (ty - f.y) * k;
+    if (Math.abs(dx) > 0.08) f.face = Math.sign(dx);
+    const s = this.s;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.globalAlpha = id === this.localPlayer ? 0.95 : 0.8;
+    drawPet(ctx, f.x * s, (f.y + 0.34) * s, s * 0.42, p.petId, { t: this.time + id, face: f.face, moving: p.moving });
+    ctx.restore();
+  }
 
   private drawPlayer(m: Match, id: number, x: number, y: number) {
     const p = m.players[id];

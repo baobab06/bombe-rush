@@ -33,6 +33,8 @@ export interface Snapshot {
   hill?: { scores: number[]; respawn: number[]; holder: number; contested: boolean; site?: number; next?: number; moveIn?: number; siteCell?: number; nextCell?: number } | null;
   /** Ruée vers l'or : or de chacun, réapparitions, pépites [case, valeur], ruée finale */
   gold?: { scores: number[]; respawn: number[]; nuggets: [number, number][]; rush: boolean; spawnIn: number } | null;
+  /** Patate chaude : [porteur, donneur, mèche, durée, attente, manche, retour interdit] */
+  potato?: [number, number, number, number, number, number, number] | null;
   events: SimEvent[];
 }
 
@@ -63,6 +65,7 @@ export function encodeSnapshot(m: Match, acks: number[], events: SimEvent[]): Sn
       ? { scores: m.hill.scores.map(r2), respawn: m.hill.respawnIn.map(r2), holder: m.hill.holder, contested: m.hill.contested, site: m.hill.site, next: m.hill.next, moveIn: r2(m.hill.moveIn), siteCell: m.hill.cells[0], nextCell: m.hill.next >= 0 ? m.hill.sites[m.hill.next].cells[0] : -1 }
       : null,
     gold: m.gold ? { scores: [...m.gold.scores], respawn: m.gold.respawnIn.map(r2), nuggets: [...m.gold.nuggets.entries()], rush: m.gold.rush, spawnIn: r2(m.gold.spawnIn) } : null,
+    potato: m.potato ? [m.potato.holder, m.potato.from, r2(m.potato.fuse), m.potato.total, r2(m.potato.wait), m.potato.round, r2(m.potato.noBack)] : null,
     chaos: m.chaos
       ? {
           pending: m.chaos.pending ? [m.chaos.pending.def.id, r2(m.chaos.pendingLeft), m.chaos.pending.zone] : null,
@@ -155,6 +158,7 @@ export function applySnapshot(m: Match, s: Snapshot, keep = -1): void {
     m.gold.rush = s.gold.rush;
     m.gold.spawnIn = s.gold.spawnIn;
   }
+  if (m.potato && s.potato) [m.potato.holder, m.potato.from, m.potato.fuse, m.potato.total, m.potato.wait, m.potato.round, m.potato.noBack] = s.potato;
   if (m.chaos && s.chaos) {
     const def = (id: string) => CHAOS_EVENTS.find((e) => e.id === id)!;
     m.chaos.pending = s.chaos.pending ? { def: def(s.chaos.pending[0]), zone: s.chaos.pending[2], timer: 0, data: {} } : null;

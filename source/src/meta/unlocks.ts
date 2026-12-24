@@ -3,6 +3,7 @@
  * les tables de récompenses, rien n'est écrit à la main.
  */
 import { CHARACTERS } from "../core/characters";
+import { getPet } from "../core/pets";
 import { getItem } from "./catalog";
 import { ACHIEVEMENTS, LEVEL_REWARDS, MASTERY_STEPS, RANKS, masteryRewards, type Reward } from "./progress-config";
 import { STEPS } from "./rank";
@@ -22,6 +23,7 @@ export function unlockText(id: string): string {
   for (const a of ACHIEVEMENTS) if (hasItem(a.reward, id)) return `Succès « ${a.name} »`;
   for (const st of STEPS) if (hasItem(st.reward, id)) return `Atteins ${st.name} en Compétition`;
   for (const r of RANKS) if (hasItem(r.reward, id)) return `Atteins le rang ${r.name}`;
+  if (it.exclusive === "tower") return `Atteins l'étage ${getPet(id)?.floor ?? 0} de la Tour`;
   if (it.exclusive === "adventure") return it.desc || "Mode Aventure";
   if (it.exclusive === "advent") return it.desc || "Calendrier de l'Avent";
   if (it.exclusive === "pass") {

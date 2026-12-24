@@ -17,8 +17,8 @@ import type { MapDef } from "./types";
 /** Maps jouables. Ajouter une map = un fichier ici + un thème dans render/art.ts. */
 export const MAPS: MapDef[] = [FOREST, VOLCANO, ICE, BEACH, LABYRINTH, TEMPLE, CASTLE, FACTORY, MINE, WESTERN, PYRAMID, ISLAND, VAULT, XMAS];
 
-/** Modes d'une carte (par défaut : Classique et Chaos). */
-const DEFAULT_MODES = ["classic", "chaos"];
+/** Modes d'une carte (par défaut : Classique, Chaos, Équipes et Patate chaude). */
+const DEFAULT_MODES = ["classic", "chaos", "team", "potato"];
 export function mapAllows(map: MapDef, modeId: string): boolean {
   return (map.modes ?? DEFAULT_MODES).includes(modeId);
 }

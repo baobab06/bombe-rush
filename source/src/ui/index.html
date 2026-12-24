@@ -208,6 +208,8 @@
           <button data-mode="chaos">💀 CHAOS</button>
           <button data-mode="koth">👑 DOMINATION</button>
           <button data-mode="gold">💰 RUÉE VERS L'OR</button>
+          <button data-mode="team">🤝 ÉQUIPES</button>
+          <button data-mode="potato">🥔 PATATE CHAUDE</button>
         </div>
         <h3 class="label">Carte</h3>
         <div class="map-chips" id="lobbyMaps"></div>
@@ -248,6 +250,24 @@
       <div class="adv-map" id="advMap"></div>
     </div>
     <div class="adv-foot" id="advFoot"></div>
+  </section>
+
+  <!-- Tour infinie -->
+  <section class="screen" id="tower" hidden>
+    <header class="bar"><button class="back" data-back aria-label="Retour"><i data-icon="back"></i></button><h2>Aventure</h2><div class="adv-total" id="towerBest">🏆 Record : <b>0</b></div><div class="wallet" data-wallet><i class="coin"></i><b data-coins>0</b></div></header>
+    <div class="tw-wrap">
+      <div class="tw-sky"><div class="tw-stack" id="twStack"></div></div>
+      <div class="tw-side panel adv-sheet"><div id="twInfo"></div><button class="btn btn-play as-go" id="twGo"><i data-icon="play"></i><span class="lbl">MONTER</span></button></div>
+    </div>
+  </section>
+
+  <!-- Défi de la semaine -->
+  <section class="screen" id="challenge" hidden>
+    <header class="bar"><button class="back" data-back aria-label="Retour"><i data-icon="back"></i></button><h2>Aventure</h2><div class="adv-total" id="chalLeft"></div><div class="wallet" data-wallet><i class="coin"></i><b data-coins>0</b></div></header>
+    <div class="ch-wrap">
+      <div class="tw-side panel adv-sheet"><div id="chInfo"></div><button class="btn btn-play as-go" id="chGo"><i data-icon="play"></i><span class="lbl">JOUER</span></button></div>
+      <div class="ch-board panel"><h3 class="label first">🌍 Classement <small id="chMe"></small></h3><div class="world-list" id="chList"></div></div>
+    </div>
   </section>
 
   <section class="screen" id="pass" hidden>

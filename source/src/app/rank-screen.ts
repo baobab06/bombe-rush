@@ -46,7 +46,7 @@ export class RankScreen {
         <span class="xpbar big"><i style="width:${rp.ratio * 100}%"></i></span>
         <p class="rank-next">${rp.next ? `Encore <b>${fmt(rp.missing)}</b> 🏆 pour ${rp.next.rank.icon} ${rp.next.name}` : "Division maximale atteinte !"}</p>
         <div class="rank-table"><small>Chaque partie de Compétition :</small><div>${table.join("")}</div></div>
-        <p class="hint">🎲 Le mode de jeu est tiré au hasard, toujours à 4 joueurs. Adversaires actuels : <b>${botsLabel(pts)}</b> — plus tu montes, plus ils sont forts.${soft ? ` Sous ${RANK_RULES.softUnder} 🏆, tu perds moitié moins.` : ""} En Domination (2 contre 2) : victoire ${sgn(RANK_RULES.team.win)}, défaite ${sgn(trophyDelta(4, Math.max(pts, 40), "koth"))}.</p>
+        <p class="hint">🎲 Le mode de jeu est tiré au hasard, toujours à 4 joueurs. Adversaires actuels : <b>${botsLabel(pts)}</b> — plus tu montes, plus ils sont forts.${soft ? ` Sous ${RANK_RULES.softUnder} 🏆, tu perds moitié moins.` : ""} En 2 contre 2 (Domination, Équipes) : victoire ${sgn(RANK_RULES.team.win)}, défaite ${sgn(trophyDelta(4, Math.max(pts, 40), "koth"))}.</p>
       </div>
       <div class="rank-side">
         <h3 class="label first">Récompenses de la saison <small class="season-left">⏳ fin dans ${daysLeft()}</small></h3>

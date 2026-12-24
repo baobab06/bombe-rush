@@ -17,6 +17,8 @@
  */
 import { DRAW_COLUMN, PLACE_COLUMNS, STAKES, VOID_COINS, activeEvents, type StakeId } from "./economy";
 import type { Profile } from "./profile";
+import { petBonus } from "./pets";
+import { getPet } from "../core/pets";
 import { grantAll, type Granted } from "./grants";
 import { STREAK_BONUSES } from "./progress-config";
 import { applyRank, type RankResult } from "./rank";
@@ -103,6 +105,11 @@ export const GAIN_MODIFIERS: GainModifier[] = [
       name = name ? `${name} + ${e.name}` : e.name;
     }
     return extra > 0 ? { label: name, amount: extra, icon: "🎉" } : null;
+  },
+  // compagnon équipé : quelques % de pièces en plus
+  ({ profile, base }) => {
+    const n = petBonus(profile, "coins", base);
+    return n ? { label: getPet(profile.equipped.pet)!.name, amount: n, icon: "🐾" } : null;
   },
   // parties en ligne : pièces ×1,5 (sur les gains seulement)
   ({ ctx, base }) => (ctx.online ? { label: "Bonus en ligne", amount: Math.round(base * (ONLINE_COIN_MULTIPLIER - 1)), icon: "🌍" } : null),

@@ -265,13 +265,18 @@ function buildSkins() {
   return out;
 }
 var SKINS = buildSkins();
+function getCharacter(id) {
+  return CHARACTERS.find((c) => c.id === id) ?? CHARACTERS[0];
+}
 
 // src/net/protocol.ts
 var PROTOCOL_VERSION = 1;
 var MAX_ROOM_PLAYERS = 4;
 var RECONNECT_GRACE_S = 45;
 var QUICK_MAX_WAIT_S = 8;
-var QUICK_MODES = ["classic", "chaos", "koth", "gold"];
+var QUICK_MODES = ["classic", "chaos", "koth", "gold", "team", "potato"];
+var NEW_MODES = ["team", "potato"];
+var NEW_MODES_SINCE = "1.23.0";
 var ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 function generateRoomCode(rand = Math.random) {
   let s = "";
@@ -1759,6 +1764,133 @@ class GoldState {
   }
 }
 
+// src/core/potato.ts
+var POTATO_RULES = {
+  firstDelay: 2,
+  nextDelay: 2.5,
+  fuses: [16, 13, 11],
+  speed: 1.15,
+  reach: 0.8,
+  noBack: 1.5,
+  stun: 0.9,
+  openUp: 0.6
+};
+
+class PotatoState {
+  m;
+  holder = -1;
+  from = -1;
+  fuse = 0;
+  total = 1;
+  wait = POTATO_RULES.firstDelay;
+  noBack = 0;
+  round = 0;
+  constructor(m) {
+    this.m = m;
+    const g = m.grid;
+    const blocks = [];
+    for (let i = 0;i < g.tiles.length; i++)
+      if (g.tiles[i] === TILE.BLOCK)
+        blocks.push(i);
+    for (const i of m.rng.shuffle(blocks).slice(0, Math.round(blocks.length * POTATO_RULES.openUp)))
+      this.clear(i);
+    for (const p of m.players.slice(1))
+      this.connect(p.id);
+  }
+  clear(i) {
+    this.m.grid.tiles[i] = TILE.FLOOR;
+    this.m.grid.hiddenBonus[i] = null;
+  }
+  connect(id) {
+    const g = this.m.grid;
+    const at = (k) => g.idx(Math.floor(this.m.players[k].x), Math.floor(this.m.players[k].y));
+    const goal = at(id);
+    const cost = new Map([[at(0), 0]]);
+    const prev = new Map;
+    const buckets = [[at(0)]];
+    for (let d = 0;d < buckets.length; d++)
+      for (const c of buckets[d] ?? []) {
+        if (cost.get(c) !== d)
+          continue;
+        const x = c % g.w;
+        const y = Math.floor(c / g.w);
+        for (const [dx, dy] of DIRS) {
+          const t = g.tile(x + dx, y + dy);
+          if (t === TILE.WALL || g.isHazard(x + dx, y + dy))
+            continue;
+          const n = g.idx(x + dx, y + dy);
+          const nd = d + (t === TILE.BLOCK ? 6 : 1);
+          if (nd < (cost.get(n) ?? Infinity)) {
+            cost.set(n, nd);
+            prev.set(n, c);
+            (buckets[nd] ??= []).push(n);
+          }
+        }
+      }
+    for (let c = goal;c !== undefined; c = prev.get(c))
+      if (g.tiles[c] === TILE.BLOCK)
+        this.clear(c);
+  }
+  canGive(id) {
+    const p = this.m.players[id];
+    return !!p?.alive && id !== this.holder && p.shieldTime <= 0 && !(id === this.from && this.noBack > 0);
+  }
+  update() {
+    const m = this.m;
+    if (m.phase !== "playing")
+      return;
+    if (this.holder < 0) {
+      this.wait -= DT;
+      if (this.wait > 0)
+        return;
+      const alive = m.players.filter((p) => p.alive);
+      if (alive.length < 2)
+        return;
+      const f = POTATO_RULES.fuses;
+      this.holder = m.rng.shuffle(alive)[0].id;
+      this.from = -1;
+      this.noBack = 0;
+      this.fuse = this.total = f[Math.min(this.round, f.length - 1)];
+      this.round++;
+      m.events.push({ t: "potatoNew", player: this.holder, fuse: this.fuse });
+      return;
+    }
+    const h = m.players[this.holder];
+    this.noBack = Math.max(0, this.noBack - DT);
+    this.fuse -= DT;
+    if (this.fuse <= 0 || !h.alive) {
+      const by = this.from;
+      this.holder = this.from = -1;
+      this.fuse = 0;
+      this.wait = POTATO_RULES.nextDelay;
+      if (h.alive) {
+        m.events.push({ t: "potatoBoom", player: h.id, x: h.x, y: h.y });
+        m.kill(h, by);
+      }
+      return;
+    }
+    if (h.stunTime > 0)
+      return;
+    let best = -1;
+    let bd = POTATO_RULES.reach;
+    for (const p of m.players) {
+      if (!this.canGive(p.id))
+        continue;
+      const d = Math.hypot(p.x - h.x, p.y - h.y);
+      if (d < bd) {
+        bd = d;
+        best = p.id;
+      }
+    }
+    if (best < 0)
+      return;
+    this.from = this.holder;
+    this.holder = best;
+    this.noBack = POTATO_RULES.noBack;
+    m.events.push({ t: "potatoPass", from: this.from, to: best, x: m.players[best].x, y: m.players[best].y });
+  }
+}
+
 // src/core/training.ts
 var TRAINING_CRATES = [
   [4, 1, "flame"],
@@ -1875,6 +2007,7 @@ var MODES = [
     tagline: "2 contre 2 : tenez la zone en équipe. Première équipe à 25 points !",
     available: true,
     emoji: "\uD83D\uDC51",
+    team: true,
     suddenDeath: false,
     bombRules: { fuse: 2.5, warn: 0.8, startRange: 2, startBombs: 1, fireDuration: 0.4, cooldown: 0.5 },
     specials: {
@@ -1911,6 +2044,34 @@ var MODES = [
     }
   },
   {
+    id: "team",
+    name: "Équipes",
+    emoji: "\uD83E\uDD1D",
+    tagline: "2 contre 2 : la dernière équipe debout gagne.",
+    available: true,
+    team: true,
+    specials: { firstAt: 10, interval: [10, 15], chance: 0.7, maxOnBoard: 2 },
+    onStart(m) {
+      if (m.players.length >= 2)
+        m.setTeams();
+    }
+  },
+  {
+    id: "potato",
+    name: "Patate chaude",
+    emoji: "\uD83E\uDD54",
+    tagline: "Touche un autre joueur pour lui refiler la patate avant qu'elle explose !",
+    available: true,
+    suddenDeath: false,
+    specials: null,
+    onStart(m) {
+      m.potato = new PotatoState(m);
+    },
+    onTick(m) {
+      m.potato?.update();
+    }
+  },
+  {
     id: "training",
     name: "Entraînement",
     tagline: "Apprends à bouger, poser des bombes et ramasser des bonus, sans risque.",
@@ -1928,6 +2089,7 @@ var MODES = [
     }
   }
 ];
+var isTeamModeId = (id) => !!MODES.find((m) => m.id === id)?.team;
 function getMode(id) {
   return MODES.find((m) => m.id === id) ?? MODES[0];
 }
@@ -2298,7 +2460,7 @@ var VOLCANO = {
 
 // src/maps/index.ts
 var MAPS = [FOREST, VOLCANO, ICE, BEACH, LABYRINTH, TEMPLE, CASTLE, FACTORY, MINE, WESTERN, PYRAMID, ISLAND, VAULT, XMAS];
-var DEFAULT_MODES = ["classic", "chaos"];
+var DEFAULT_MODES = ["classic", "chaos", "team", "potato"];
 function mapAllows(map, modeId) {
   return (map.modes ?? DEFAULT_MODES).includes(modeId);
 }
@@ -2639,6 +2801,8 @@ class BotBrain {
     const myIdx = g.idx(Math.floor(p.x), Math.floor(p.y));
     const danger = computeDanger(m, undefined, p.id);
     const sloppy = this.rng.chance(this.prof.mistake);
+    if (m.potato && m.potato.holder === p.id && this.chaseWithPotato(m, p))
+      return;
     if (danger.start[myIdx] === Infinity)
       this.dangerSince = -1;
     else if (this.prof.reactDelay > 0) {
@@ -2676,6 +2840,8 @@ class BotBrain {
     }
     if (this.path.length && !this.pathSafe(m, p, danger, this.path) && !sloppy)
       this.path = [];
+    if (m.potato && this.dodgePotato(m, p, danger))
+      return;
     if (this.planThrow(m, p))
       return;
     if (m.hill && this.playDomination(m, p, danger, sloppy))
@@ -2757,6 +2923,74 @@ class BotBrain {
     this.path = path;
     this.goldGoal = path[path.length - 1];
     this.lastDecision = "gold";
+    return true;
+  }
+  walk(m, from) {
+    const g = m.grid;
+    const d = new Int16Array(g.w * g.h).fill(-1);
+    d[from] = 0;
+    const q = [from];
+    for (let k = 0;k < q.length; k++) {
+      const x = q[k] % g.w;
+      const y = Math.floor(q[k] / g.w);
+      for (const [dx, dy] of DIRS) {
+        if (g.blocksMove(x + dx, y + dy))
+          continue;
+        const n = g.idx(x + dx, y + dy);
+        if (d[n] >= 0 || g.bombAt[n] >= 0)
+          continue;
+        d[n] = d[q[k]] + 1;
+        q.push(n);
+      }
+    }
+    return d;
+  }
+  chaseWithPotato(m, p) {
+    if (this.prof.wander > 0 && this.rng.chance(this.prof.wander * 0.8))
+      return true;
+    const g = m.grid;
+    const cells = new Set(m.players.filter((o) => m.potato.canGive(o.id)).map((o) => g.idx(Math.floor(o.x), Math.floor(o.y))));
+    const calm = { start: new Float32Array(g.w * g.h).fill(Infinity), end: new Float32Array(g.w * g.h) };
+    const path = this.bfs(m, p, calm, 0, 60, (i) => cells.has(i));
+    if (!path)
+      return false;
+    this.path = path;
+    this.lastDecision = "potato-chase";
+    return true;
+  }
+  dodgePotato(m, p, danger) {
+    const pt = m.potato;
+    const h = m.players[pt.holder];
+    if (!h?.alive || pt.from === p.id && pt.noBack > POTATO_RULES.noBack / 2)
+      return false;
+    const g = m.grid;
+    const here = g.idx(Math.floor(p.x), Math.floor(p.y));
+    const far = this.walk(m, g.idx(Math.floor(h.x), Math.floor(h.y)));
+    const see = 3 + Math.round(this.prof.aggression * 4);
+    if (far[here] < 0 || far[here] > see)
+      return false;
+    if (far[here] <= 1 && p.shieldCharges > 0 && p.shieldTime <= 0)
+      this.wantShield = true;
+    if (this.prof.wander > 0 && this.rng.chance(this.prof.wander * 0.5))
+      return true;
+    if (far[here] <= 3 && p.activeBombs < p.maxBombs && p.bombCooldown <= 0 && g.bombAt[here] < 0 && this.rng.chance(this.prof.aggression * 0.35) && this.placeIfEscapable(m, p, false))
+      return true;
+    let best = here;
+    let score = far[here] + this.exits(m, here) * 0.7;
+    this.bfs(m, p, danger, this.prof.margin, 9, (i, n) => {
+      if (danger.start[i] !== Infinity || far[i] >= 0 && n.dist >= far[i])
+        return false;
+      const s = (far[i] < 0 ? 14 : Math.min(far[i], 14)) + this.exits(m, i) * 0.7 - n.dist * 0.25;
+      if (s > score + 0.01) {
+        score = s;
+        best = i;
+      }
+      return false;
+    });
+    this.lastDecision = "potato-dodge";
+    const path = best === here ? [] : this.bfs(m, p, danger, this.prof.margin, 9, (i) => i === best);
+    if (path)
+      this.path = path;
     return true;
   }
   role = "";
@@ -3959,6 +4193,7 @@ class Match {
   chaos = null;
   hill = null;
   gold = null;
+  potato = null;
   training = null;
   teams = null;
   vents = [];
@@ -3988,6 +4223,7 @@ class Match {
         accessoryId: slot.accessoryId,
         trailId: slot.trailId,
         boomId: slot.boomId,
+        petId: slot.petId,
         isBot: slot.isBot,
         difficulty: slot.difficulty,
         alive: true,
@@ -4044,8 +4280,12 @@ class Match {
   setTeams() {
     this.teams = this.players.map((p) => p.id % 2);
     const plan = this.config.map.teamSpawns;
-    if (!plan)
+    if (!plan) {
+      const spots = this.players.map((p) => [p.x, p.y]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      for (const p of [...this.players].sort((a, b) => this.teams[a.id] - this.teams[b.id] || a.id - b.id))
+        [p.x, p.y] = spots.shift();
       return;
+    }
     const w = this.grid.w;
     for (const team of [0, 1]) {
       const members = this.players.filter((p) => this.teams[p.id] === team);
@@ -4084,6 +4324,12 @@ class Match {
   }
   get respawns() {
     return !!(this.hill || this.gold);
+  }
+  get waitsForEnd() {
+    return this.respawns || !!this.teams;
+  }
+  get sidesLeft() {
+    return this.teams ? new Set(this.players.filter((p) => p.alive).map((p) => this.teams[p.id])).size : this.aliveCount;
   }
   get aliveCount() {
     return this.players.reduce((n, p) => n + (p.alive ? 1 : 0), 0);
@@ -4171,7 +4417,7 @@ class Match {
       this.tryShield(p);
   }
   effectiveSpeed(p) {
-    return p.speed * this.speedMul * (p.slowTime > 0 ? 1 - FREEZE.slow : 1);
+    return p.speed * this.speedMul * (this.potato?.holder === p.id ? POTATO_RULES.speed : 1) * (p.slowTime > 0 ? 1 - FREEZE.slow : 1);
   }
   moveWithInput(p, cmd) {
     if (p.stunTime > 0) {
@@ -4817,6 +5063,11 @@ class Match {
           this.events.push({ t: "shieldBlocked", player: p.id });
         continue;
       }
+      if (this.potato) {
+        if (p.stunTime <= 0 && p.stunImmune <= 0)
+          this.stun(p, g.fireOwner[i], POTATO_RULES.stun);
+        continue;
+      }
       if (this.sameTeam(p.id, g.fireOwner[i]))
         continue;
       this.kill(p, g.fireOwner[i]);
@@ -5059,7 +5310,7 @@ class Match {
         }
         return;
       }
-      const done = this.hill ? this.hill.reached || this.timeLeft <= 0 : this.gold ? this.timeLeft <= 0 : this.aliveCount <= 1 || this.timeLeft <= 0;
+      const done = this.hill ? this.hill.reached || this.timeLeft <= 0 : this.gold ? this.timeLeft <= 0 : this.sidesLeft <= 1 || this.timeLeft <= 0;
       if (done) {
         this.endOfRoundCleanup();
         this.phase = "ending";
@@ -5083,6 +5334,11 @@ class Match {
         return { id: p.id, place, alive: p.alive, decided: over };
       });
     }
+    if (this.teams) {
+      const up = (id) => over && this.winnerId < 0 ? true : over ? this.teams[id] === this.teams[this.winnerId] : this.players.some((p) => p.alive && this.teams[p.id] === this.teams[id]);
+      const wins = this.players.filter((p) => up(p.id)).length;
+      return [...this.players].sort((a, b) => Number(up(b.id)) - Number(up(a.id)) || this.teams[a.id] - this.teams[b.id] || a.id - b.id).map((p) => ({ id: p.id, place: up(p.id) ? 1 : wins + 1, alive: p.alive, decided: over }));
+    }
     const ranked = [...this.players].sort((a, b) => {
       if (a.alive !== b.alive)
         return a.alive ? -1 : 1;
@@ -5104,7 +5360,7 @@ class Match {
     const alive = this.players.filter((p) => p.alive);
     for (const p of alive)
       p.stats.survivalTime = this.time;
-    this.winnerId = this.adv ? this.adv.won ? 0 : -1 : this.hill ? this.hill.leader() : this.gold ? this.gold.leader() : alive.length === 1 ? alive[0].id : -1;
+    this.winnerId = this.adv ? this.adv.won ? 0 : -1 : this.hill ? this.hill.leader() : this.gold ? this.gold.leader() : alive.length && this.sidesLeft === 1 ? alive[0].id : -1;
     for (const st of this.standings())
       this.players[st.id].place = st.place;
     this.events.push({ t: "matchEnd", winner: this.winnerId });
@@ -5138,6 +5394,7 @@ function encodeSnapshot(m, acks, events) {
     pending: m.pendingDrops.map(([x, y, l]) => [x, y, r2(l)]),
     hill: m.hill ? { scores: m.hill.scores.map(r2), respawn: m.hill.respawnIn.map(r2), holder: m.hill.holder, contested: m.hill.contested, site: m.hill.site, next: m.hill.next, moveIn: r2(m.hill.moveIn), siteCell: m.hill.cells[0], nextCell: m.hill.next >= 0 ? m.hill.sites[m.hill.next].cells[0] : -1 } : null,
     gold: m.gold ? { scores: [...m.gold.scores], respawn: m.gold.respawnIn.map(r2), nuggets: [...m.gold.nuggets.entries()], rush: m.gold.rush, spawnIn: r2(m.gold.spawnIn) } : null,
+    potato: m.potato ? [m.potato.holder, m.potato.from, r2(m.potato.fuse), m.potato.total, r2(m.potato.wait), m.potato.round, r2(m.potato.noBack)] : null,
     chaos: m.chaos ? {
       pending: m.chaos.pending ? [m.chaos.pending.def.id, r2(m.chaos.pendingLeft), m.chaos.pending.zone] : null,
       active: m.chaos.active.map((a) => [a.def.id, r2(a.timer), a.zone]),
@@ -5179,7 +5436,7 @@ class GameRunner {
     const used = new Set(seats.map((s) => s.characterId));
     this.slots = seats.map((s, i) => {
       this.seatOf.set(s.token, i);
-      return { name: s.name, characterId: s.characterId, skinId: s.skinId, accessoryId: s.accessoryId, trailId: s.trailId, boomId: s.boomId, isBot: false, accountId: s.token };
+      return { name: s.name, characterId: s.characterId, skinId: s.skinId, accessoryId: s.accessoryId, trailId: s.trailId, boomId: s.boomId, petId: s.petId, isBot: false, accountId: s.token };
     });
     if (opts.fillBots) {
       const free = CHARACTERS.filter((c) => !used.has(c.id));
@@ -5309,7 +5566,107 @@ class GameRunner {
 }
 var clamp = (v) => Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0;
 
+// src/net/update-policy.ts
+var STORE_URL = "https://play.google.com/store/apps/details?id=com.bomberush.game";
+var LEGACY_VERSION = "1.11.5";
+var DEFAULT_UPDATE = {
+  enabled: false,
+  latestVersion: "1.0.0",
+  minVersion: "1.0.0",
+  mandatory: false,
+  title: "Nouvelle mise à jour !",
+  description: "Une nouvelle version de Bombe Rush est disponible.",
+  notes: [],
+  storeUrl: STORE_URL,
+  updatedAt: 0
+};
+var VERSION_RE = /^\d{1,4}(\.\d{1,4}){0,3}$/;
+function isVersion(v) {
+  return typeof v === "string" && VERSION_RE.test(v.trim());
+}
+function compareVersions(a, b) {
+  const pa = a.trim().split(".").map((n) => Number(n) || 0);
+  const pb = b.trim().split(".").map((n) => Number(n) || 0);
+  for (let i = 0;i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d)
+      return d;
+  }
+  return 0;
+}
+function requiredVersion(c) {
+  return c.mandatory && compareVersions(c.latestVersion, c.minVersion) > 0 ? c.latestVersion : c.minVersion;
+}
+function updateStatus(c, version) {
+  if (!c.enabled)
+    return "ok";
+  const v = isVersion(version) ? version : LEGACY_VERSION;
+  if (compareVersions(v, requiredVersion(c)) < 0)
+    return "mandatory";
+  if (compareVersions(v, c.latestVersion) < 0)
+    return "optional";
+  return "ok";
+}
+var clip = (s, n) => typeof s === "string" ? s.replace(/[\u0000-\u0008\u000b-\u001f]/g, "").trim().slice(0, n) : "";
+function sanitizeUpdate(raw, now = Date.now()) {
+  const r = raw ?? {};
+  const latest = typeof r.latestVersion === "string" ? r.latestVersion.trim() : "";
+  const min = typeof r.minVersion === "string" ? r.minVersion.trim() : "";
+  if (!isVersion(latest))
+    return { ok: false, error: "Dernière version invalide (exemple : 1.12.0)." };
+  if (!isVersion(min))
+    return { ok: false, error: "Version minimale invalide (exemple : 1.11.0)." };
+  if (compareVersions(min, latest) > 0)
+    return { ok: false, error: "La version minimale ne peut pas dépasser la dernière version." };
+  let storeUrl = clip(r.storeUrl, 300) || STORE_URL;
+  try {
+    const u = new URL(storeUrl);
+    if (u.protocol !== "https:" || !/(^|\.)play\.google\.com$/.test(u.hostname))
+      return { ok: false, error: "Le lien doit pointer vers le Google Play Store (https://play.google.com/…)." };
+    storeUrl = u.toString();
+  } catch {
+    return { ok: false, error: "Lien Play Store invalide." };
+  }
+  const notes = [];
+  if (Array.isArray(r.notes)) {
+    for (const n of r.notes.slice(0, 60)) {
+      if (notes.length >= 20)
+        break;
+      const nn = n ?? {};
+      const kind = nn.kind === "fix" || nn.kind === "improve" ? nn.kind : "new";
+      const text = clip(nn.text, 160);
+      if (text)
+        notes.push({ kind, text });
+    }
+  }
+  let push = null;
+  const rp = r.push ?? null;
+  if (rp && typeof rp === "object") {
+    const title = clip(rp.title, 60);
+    const body = clip(rp.body, 200);
+    if (title && body)
+      push = { id: (clip(rp.id, 40) || String(now)).replace(/[^A-Za-z0-9_-]/g, "") || String(now), title, body };
+  }
+  return {
+    ok: true,
+    config: {
+      push,
+      enabled: r.enabled === true,
+      latestVersion: latest,
+      minVersion: min,
+      mandatory: r.mandatory === true,
+      title: clip(r.title, 80) || DEFAULT_UPDATE.title,
+      description: clip(r.description, 600),
+      notes,
+      storeUrl,
+      updatedAt: now
+    }
+  };
+}
+
 // server/lobby.ts
+var knowsNew = (c) => !!c?.app && compareVersions(c.app, NEW_MODES_SINCE) >= 0;
+
 class Lobby {
   hooks;
   rooms = new Map;
@@ -5327,6 +5684,7 @@ class Lobby {
         accessoryId: c.accessoryId,
         trailId: c.trailId,
         boomId: c.boomId,
+        petId: c.petId,
         ready: mb.ready,
         connected: mb.connected,
         isHost: mb.token === r.hostToken
@@ -5410,6 +5768,8 @@ class Lobby {
       return this.reconnect(c);
     if (r.game)
       return this.error(c.token, "in_game", "La partie a déjà commencé. Attends la fin de la manche.");
+    if (NEW_MODES.includes(r.modeId) && !knowsNew(c))
+      return this.error(c.token, "old_version", "Mets le jeu à jour pour jouer à ce mode.");
     if (r.members.length >= MAX_ROOM_PLAYERS)
       return this.error(c.token, "full", "La salle est pleine (4 joueurs).");
     if (c.room && c.room !== code)
@@ -5482,6 +5842,9 @@ class Lobby {
       return;
     if (r.hostToken !== c.token)
       return this.error(c.token, "not_host", "Seul l'hôte choisit le mode et la carte.");
+    if (s.modeId && NEW_MODES.includes(s.modeId) && r.members.some((mb) => !knowsNew(this.hooks.client(mb.token)))) {
+      return this.error(c.token, "old_version", "Un joueur de la salle doit mettre le jeu à jour pour ce mode.");
+    }
     if (s.modeId && MODES.some((m) => m.id === s.modeId && m.available && !m.hidden))
       r.modeId = s.modeId;
     if (s.mapId && (s.mapId === RANDOM_MAP || MAPS.some((m) => m.id === s.mapId)))
@@ -5495,7 +5858,7 @@ class Lobby {
   }
   blocker(r) {
     const humans = r.members.length;
-    const fill = r.fillBots || r.modeId === "koth";
+    const fill = r.fillBots || isTeamModeId(r.modeId);
     const total = fill ? Math.max(humans, MAX_ROOM_PLAYERS) : humans;
     if (total < 2)
       return "Invite au moins un ami (ou ajoute des bots).";
@@ -5526,7 +5889,7 @@ class Lobby {
       c.room = r.code;
     }
     const ok = (id) => MODES.some((m) => m.id === id && m.available && !m.hidden);
-    const modes = QUICK_MODES.filter(ok);
+    const modes = QUICK_MODES.filter((id) => ok(id) && (!NEW_MODES.includes(id) || group.every(knowsNew)));
     r.comp = kind === "comp" || undefined;
     r.modeId = !r.comp && ok(kind) ? kind : modes[Math.floor(rnd() * modes.length)] ?? "classic";
     r.mapId = RANDOM_MAP;
@@ -5539,7 +5902,7 @@ class Lobby {
   launch(r) {
     const seats = r.members.map((mb) => {
       const cl = this.hooks.client(mb.token);
-      return { token: cl.token, name: cl.name, characterId: cl.characterId, skinId: cl.skinId, accessoryId: cl.accessoryId, trailId: cl.trailId, boomId: cl.boomId };
+      return { token: cl.token, name: cl.name, characterId: cl.characterId, skinId: cl.skinId, accessoryId: cl.accessoryId, trailId: cl.trailId, boomId: cl.boomId, petId: cl.petId };
     });
     const taken = new Set;
     for (const s of seats) {
@@ -5552,7 +5915,7 @@ class Lobby {
       }
       taken.add(s.characterId);
     }
-    r.game = new GameRunner(seats, { mapId: r.mapId, modeId: r.modeId, fillBots: r.fillBots || r.modeId === "koth", maxPlayers: MAX_ROOM_PLAYERS, spectators: !r.isPublic, botDifficulties: r.bots, plainBotNames: r.quick }, this.hooks.send, () => this.endGame(r));
+    r.game = new GameRunner(seats, { mapId: r.mapId, modeId: r.modeId, fillBots: r.fillBots || isTeamModeId(r.modeId), maxPlayers: MAX_ROOM_PLAYERS, spectators: !r.isPublic, botDifficulties: r.bots, plainBotNames: r.quick }, this.hooks.send, () => this.endGame(r));
     for (const mb of r.members)
       if (mb.token !== r.hostToken)
         mb.ready = false;
@@ -5627,7 +5990,7 @@ class Lobby {
 
 // server/matchmaking.ts
 var DIFFS = ["easy", "normal", "hard", "expert"];
-var KINDS = ["comp", "classic", "chaos", "koth"];
+var KINDS = ["comp", ...QUICK_MODES];
 
 class Matchmaker {
   lobby;
@@ -6331,106 +6694,6 @@ function accountRoutes(accounts, webClientId, outdated = () => false) {
 
 // server/updates.ts
 import { createHash as createHash3, timingSafeEqual } from "node:crypto";
-
-// src/net/update-policy.ts
-var STORE_URL = "https://play.google.com/store/apps/details?id=com.bomberush.game";
-var LEGACY_VERSION = "1.11.5";
-var DEFAULT_UPDATE = {
-  enabled: false,
-  latestVersion: "1.0.0",
-  minVersion: "1.0.0",
-  mandatory: false,
-  title: "Nouvelle mise à jour !",
-  description: "Une nouvelle version de Bombe Rush est disponible.",
-  notes: [],
-  storeUrl: STORE_URL,
-  updatedAt: 0
-};
-var VERSION_RE = /^\d{1,4}(\.\d{1,4}){0,3}$/;
-function isVersion(v) {
-  return typeof v === "string" && VERSION_RE.test(v.trim());
-}
-function compareVersions(a, b) {
-  const pa = a.trim().split(".").map((n) => Number(n) || 0);
-  const pb = b.trim().split(".").map((n) => Number(n) || 0);
-  for (let i = 0;i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (d)
-      return d;
-  }
-  return 0;
-}
-function requiredVersion(c) {
-  return c.mandatory && compareVersions(c.latestVersion, c.minVersion) > 0 ? c.latestVersion : c.minVersion;
-}
-function updateStatus(c, version) {
-  if (!c.enabled)
-    return "ok";
-  const v = isVersion(version) ? version : LEGACY_VERSION;
-  if (compareVersions(v, requiredVersion(c)) < 0)
-    return "mandatory";
-  if (compareVersions(v, c.latestVersion) < 0)
-    return "optional";
-  return "ok";
-}
-var clip = (s, n) => typeof s === "string" ? s.replace(/[\u0000-\u0008\u000b-\u001f]/g, "").trim().slice(0, n) : "";
-function sanitizeUpdate(raw, now = Date.now()) {
-  const r = raw ?? {};
-  const latest = typeof r.latestVersion === "string" ? r.latestVersion.trim() : "";
-  const min = typeof r.minVersion === "string" ? r.minVersion.trim() : "";
-  if (!isVersion(latest))
-    return { ok: false, error: "Dernière version invalide (exemple : 1.12.0)." };
-  if (!isVersion(min))
-    return { ok: false, error: "Version minimale invalide (exemple : 1.11.0)." };
-  if (compareVersions(min, latest) > 0)
-    return { ok: false, error: "La version minimale ne peut pas dépasser la dernière version." };
-  let storeUrl = clip(r.storeUrl, 300) || STORE_URL;
-  try {
-    const u = new URL(storeUrl);
-    if (u.protocol !== "https:" || !/(^|\.)play\.google\.com$/.test(u.hostname))
-      return { ok: false, error: "Le lien doit pointer vers le Google Play Store (https://play.google.com/…)." };
-    storeUrl = u.toString();
-  } catch {
-    return { ok: false, error: "Lien Play Store invalide." };
-  }
-  const notes = [];
-  if (Array.isArray(r.notes)) {
-    for (const n of r.notes.slice(0, 60)) {
-      if (notes.length >= 20)
-        break;
-      const nn = n ?? {};
-      const kind = nn.kind === "fix" || nn.kind === "improve" ? nn.kind : "new";
-      const text = clip(nn.text, 160);
-      if (text)
-        notes.push({ kind, text });
-    }
-  }
-  let push = null;
-  const rp = r.push ?? null;
-  if (rp && typeof rp === "object") {
-    const title = clip(rp.title, 60);
-    const body = clip(rp.body, 200);
-    if (title && body)
-      push = { id: (clip(rp.id, 40) || String(now)).replace(/[^A-Za-z0-9_-]/g, "") || String(now), title, body };
-  }
-  return {
-    ok: true,
-    config: {
-      push,
-      enabled: r.enabled === true,
-      latestVersion: latest,
-      minVersion: min,
-      mandatory: r.mandatory === true,
-      title: clip(r.title, 80) || DEFAULT_UPDATE.title,
-      description: clip(r.description, 600),
-      notes,
-      storeUrl,
-      updatedAt: now
-    }
-  };
-}
-
-// server/updates.ts
 var KEY = "cfg:update";
 var CACHE_MS = 30000;
 
@@ -6718,6 +6981,20 @@ var DEFAULT_TRAIL = "fx-dust";
 var DEFAULT_EMOTES = ["emo-hello", "emo-gg"];
 var EMOTE_SLOTS = 4;
 
+// src/core/pets.ts
+var PETS = [
+  { id: "pet-mochi", name: "Mochi", rarity: "common", desc: "Une petite boule de gelée toute douce. Ton premier compagnon !", perks: { coins: [3, 1] }, free: true },
+  { id: "pet-noisette", name: "Noisette", rarity: "common", desc: "Un hamster qui stocke tout dans ses joues.", perks: { xp: [5, 1] } },
+  { id: "pet-rosie", name: "Rosie", rarity: "rare", desc: "Une tirelire sur pattes : elle adore les pièces.", perks: { coins: [6, 1.5] } },
+  { id: "pet-plumeau", name: "Plumeau", rarity: "rare", desc: "Un hibou savant qui te fait progresser plus vite.", perks: { xp: [8, 2] } },
+  { id: "pet-braisy", name: "Braisy", rarity: "epic", desc: "Une flammèche joueuse qui collectionne les étoiles du Pass.", perks: { stars: [2, 0.5] } },
+  { id: "pet-grisou", name: "Grisou", rarity: "epic", desc: "Une chauve-souris acrobate, championne de la maîtrise.", perks: { mastery: [12, 3] } },
+  { id: "pet-cosmo", name: "Cosmo", rarity: "legend", desc: "Un mini robot venu des étoiles, bon en tout.", perks: { coins: [8, 1.5], xp: [8, 1.5] } },
+  { id: "pet-glagla", name: "Glagla", rarity: "epic", desc: "Un petit esprit des neiges qui vit au 20e étage de la Tour.", perks: { coins: [8, 2] }, exclusive: "tower", floor: 20 },
+  { id: "pet-fumi", name: "Fumi", rarity: "legend", desc: "Un bébé dragon qui garde le 50e étage de la Tour.", perks: { coins: [10, 1.5], xp: [10, 1.5], stars: [2, 0.5] }, exclusive: "tower", floor: 50 }
+];
+var DEFAULT_PET = "pet-mochi";
+
 // src/meta/economy.ts
 var PRICES = {
   common: 500,
@@ -6776,6 +7053,8 @@ function build() {
     });
   for (const a of ACCESSORIES)
     out.push({ id: a.id, kind: "accessory", name: a.name, rarity: a.rarity, price: a.exclusive ? 0 : PRICES[a.rarity], desc: a.desc, free: false, exclusive: a.exclusive });
+  for (const t of PETS)
+    out.push({ id: t.id, kind: "pet", name: t.name, rarity: t.rarity, price: t.free || t.exclusive ? 0 : PRICES[t.rarity], desc: t.desc, free: !!t.free, exclusive: t.exclusive });
   for (const t of TRAILS)
     out.push({ id: t.id, kind: "trail", name: t.name, rarity: t.rarity, price: t.free || t.exclusive ? 0 : PRICES[t.rarity], desc: t.desc, free: !!t.free, exclusive: t.exclusive });
   for (const e of EMOTES)
@@ -6864,8 +7143,8 @@ var RANK_RULES = {
     [{ kind: "chest", tier: "legend", count: 2 }, { kind: "coins", amount: 2000 }]
   ],
   seasonEndCoins: 60,
-  modes: ["classic", "chaos", "koth", "gold"],
-  teamModes: ["koth"],
+  modes: ["classic", "chaos", "koth", "gold", "team", "potato"],
+  teamModes: ["koth", "team"],
   bots: 3,
   botsByStep: [
     "eee",
@@ -6973,14 +7252,30 @@ function compBots(points) {
   const row = t[Math.min(stepIndex(points), t.length - 1)];
   return [...row].slice(0, RANK_RULES.bots).map((c) => LETTER[c] ?? "normal");
 }
-function compMode(rand = Math.random) {
-  const m = RANK_RULES.modes;
+function compMode(rand = Math.random, m = RANK_RULES.modes) {
   return m[Math.min(m.length - 1, Math.floor(rand() * m.length))];
 }
 var seasonId = (now = Date.now()) => new Date(now).toISOString().slice(0, 7);
 function seasonEnd(now = Date.now()) {
   const d = new Date(now);
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+}
+
+// src/meta/pets.ts
+var PET_LEVEL_MAX = 10;
+var petXpNeed = (l) => 100 + 60 * (l - 1);
+function cleanPets(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object")
+    return out;
+  for (const d of PETS) {
+    const s = raw[d.id];
+    if (!s || typeof s !== "object")
+      continue;
+    const level = Math.min(PET_LEVEL_MAX, Math.max(1, Math.floor(Number(s.level) || 1)));
+    out[d.id] = { level, xp: level >= PET_LEVEL_MAX ? 0 : Math.max(0, Math.min(petXpNeed(level) - 1, Math.floor(Number(s.xp) || 0))) };
+  }
+  return out;
 }
 
 // src/meta/rewards.ts
@@ -7003,7 +7298,7 @@ function columnOf(pl) {
 
 // src/net/replay.ts
 var Q = 32;
-var RANKED_MODES = ["classic", "chaos", "koth", "gold"];
+var RANKED_MODES = ["classic", "chaos", "koth", "gold", "team", "potato"];
 var DIFFICULTIES = ["easy", "normal", "hard", "expert"];
 var MAX_TICKS = 60 * 60 * 8;
 function checkSpec(s, expect) {
@@ -7019,7 +7314,7 @@ function checkSpec(s, expect) {
   const ps = s.players;
   if (!Array.isArray(ps) || ps.length < 2 || ps.length > 4)
     return "joueurs";
-  if (s.modeId === "koth" && ps.length !== 4)
+  if (isTeamModeId(s.modeId) && ps.length !== 4)
     return "joueurs";
   const ids = new Set;
   for (let i = 0;i < ps.length; i++) {
@@ -7064,8 +7359,9 @@ class Replay {
   error = null;
   constructor(spec, log) {
     this.log = log;
-    const players = specSlots(spec);
-    this.match = new Match({ seed: spec.seed, map: getMap(spec.mapId), modeId: spec.modeId, players });
+    const cfg = "map" in spec ? spec : { seed: spec.seed, map: getMap(spec.mapId), modeId: spec.modeId, players: specSlots(spec) };
+    const players = cfg.players;
+    this.match = new Match(cfg);
     players.forEach((p, i) => {
       if (p.isBot)
         this.bots.push(new BotBrain(i, p.difficulty ?? "normal", spec.seed + i));
@@ -7113,9 +7409,195 @@ class Replay {
   finish() {
     const m = this.match;
     const me = m.players[0];
-    const complete = !me.alive && !m.respawns || m.phase === "over";
+    const complete = !me.alive && !m.waitsForEnd || m.phase === "over";
     return { complete, ticks: this.ticks, ...outcomeOf(m, 0) };
   }
+}
+
+// src/meta/adventure.ts
+var W = [
+  {
+    name: "Forêt enchantée",
+    emoji: "\uD83C\uDF32",
+    sky: ["#7fd6ff", "#c9f3ff"],
+    ground: "#5fbf4a",
+    coins: 50,
+    chest: "rare",
+    rows: [
+      ["crates", "forest", [], 60, 8, [35, 22]],
+      ["win", "forest", ["easy"], 120, 0, [70, 40]],
+      ["gold", "forest", ["easy"], 90, 12, [60, 40]],
+      ["crates", "forest", ["easy"], 90, 14, [60, 40]],
+      ["win", "labyrinth", ["easy", "easy"], 120, 0, [80, 50]],
+      ["survive", "forest", ["easy", "easy"], 45, 45, [1, 2], "chaos"],
+      ["gold", "mine", ["easy", "easy"], 100, 20, [70, 45]],
+      ["win", "forest", ["easy", "easy", "easy"], 150, 0, [90, 60]],
+      ["crates", "forest", ["easy", "easy"], 100, 18, [70, 50]]
+    ],
+    boss: { map: "forest", characterId: "bruno", name: "Bruno le Colosse", difficulty: "normal", rules: { hp: 3, bombs: 3, range: 3, speed: 0.2 }, minions: [], stars: [80, 50] }
+  },
+  {
+    name: "Plage aux trésors",
+    emoji: "\uD83C\uDFD6️",
+    sky: ["#5ec8ff", "#bff0ff"],
+    ground: "#f2d48a",
+    coins: 75,
+    chest: "epic",
+    rows: [
+      ["win", "beach", ["normal"], 120, 0, [60, 35]],
+      ["gold", "island", ["easy", "normal"], 100, 20, [65, 45]],
+      ["crates", "beach", ["normal"], 90, 18, [60, 40]],
+      ["survive", "beach", ["normal", "easy"], 60, 60, [1, 2], "chaos"],
+      ["win", "beach", ["normal", "normal"], 120, 0, [80, 50]],
+      ["gold", "island", ["normal", "normal"], 110, 28, [80, 55]],
+      ["crates", "beach", ["normal", "normal"], 100, 20, [75, 50]],
+      ["win", "beach", ["normal", "normal", "easy"], 150, 0, [90, 60]],
+      ["survive", "island", ["normal", "normal", "normal"], 75, 75, [1, 3], "chaos"]
+    ],
+    boss: { map: "beach", characterId: "rainette", skinId: "rainette-royale", name: "Reine Rainette", difficulty: "normal", rules: { hp: 4, bombs: 3, range: 4, speed: 0.25 }, minions: [], stars: [90, 55] }
+  },
+  {
+    name: "Village enneigé",
+    emoji: "❄️",
+    sky: ["#9fd8ff", "#eef8ff"],
+    ground: "#dff2ff",
+    coins: 100,
+    chest: "epic",
+    rows: [
+      ["win", "xmas", ["hard"], 150, 0, [70, 45]],
+      ["crates", "xmas", ["normal"], 90, 20, [65, 45]],
+      ["gold", "xmas", ["normal", "hard"], 110, 22, [75, 55]],
+      ["survive", "xmas", ["hard", "normal"], 60, 60, [1, 2], "chaos"],
+      ["win", "castle", ["hard", "normal"], 150, 0, [80, 50]],
+      ["gold", "pyramid", ["hard", "hard"], 110, 30, [80, 55]],
+      ["crates", "xmas", ["hard"], 100, 22, [75, 50]],
+      ["win", "xmas", ["hard", "normal", "normal"], 150, 0, [95, 65]],
+      ["survive", "castle", ["hard", "hard", "hard"], 75, 75, [1, 3], "chaos"]
+    ],
+    boss: { map: "xmas", characterId: "pingo", name: "Pingo l'Impitoyable", difficulty: "normal", rules: { hp: 4, bombs: 4, range: 4, speed: 0.3 }, minions: [], stars: [100, 65] }
+  },
+  {
+    name: "Volcan infernal",
+    emoji: "\uD83C\uDF0B",
+    sky: ["#3a1530", "#ff7a3c"],
+    ground: "#5a2a22",
+    coins: 150,
+    chest: "legend",
+    rows: [
+      ["win", "volcano", ["expert"], 120, 0, [60, 35]],
+      ["gold", "vault", ["hard", "expert"], 100, 28, [75, 50]],
+      ["crates", "volcano", ["hard"], 100, 20, [70, 50]],
+      ["survive", "volcano", ["expert", "hard"], 60, 60, [1, 2], "chaos"],
+      ["win", "temple", ["expert", "hard"], 150, 0, [80, 55]],
+      ["gold", "western", ["expert", "expert"], 110, 32, [85, 60]],
+      ["crates", "volcano", ["hard", "normal"], 110, 18, [80, 55]],
+      ["win", "factory", ["expert", "expert", "hard"], 150, 0, [100, 70]],
+      ["survive", "volcano", ["expert", "expert", "expert"], 90, 90, [1, 3], "chaos"]
+    ],
+    boss: { map: "volcano", characterId: "drako", name: "Drako le Dragon", difficulty: "normal", rules: { hp: 5, bombs: 4, range: 5, speed: 0.3 }, minions: [], stars: [110, 70] }
+  }
+];
+var ADV_WORLDS = W.map((w, wi) => {
+  const world = wi + 1;
+  const levels = w.rows.map((r, i) => {
+    const [goal, mapId, bots, duration, target, stars, mode] = r;
+    return {
+      id: `${world}-${i + 1}`,
+      world,
+      n: i + 1,
+      goal,
+      mapId,
+      bots,
+      modeId: goal === "gold" ? "gold" : mode === "chaos" ? "chaos" : "classic",
+      rules: { goal, duration, target: target || undefined, stars }
+    };
+  });
+  const b = w.boss;
+  levels.push({
+    id: `${world}-10`,
+    world,
+    n: 10,
+    goal: "boss",
+    mapId: b.map,
+    bots: b.minions,
+    modeId: "classic",
+    rules: { goal: "boss", duration: 180, stars: b.stars, boss: b.rules },
+    boss: { characterId: b.characterId, skinId: b.skinId, name: b.name, difficulty: b.difficulty }
+  });
+  return { n: world, name: w.name, emoji: w.emoji, sky: w.sky, ground: w.ground, levels, coins: w.coins, bossChest: w.chest };
+});
+var ADV_LEVELS = ADV_WORLDS.flatMap((w) => w.levels);
+var ADV_MAX_STARS = ADV_LEVELS.length * 3;
+var ADV_MILESTONES = [
+  { stars: 10, reward: { kind: "chest", tier: "rare" } },
+  { stars: 20, reward: { kind: "coins", amount: 300 } },
+  { stars: 30, reward: { kind: "item", id: "title-explorer" } },
+  { stars: 45, reward: { kind: "chest", tier: "epic" } },
+  { stars: 60, reward: { kind: "bombers", amount: 30 } },
+  { stars: 75, reward: { kind: "chest", tier: "epic" } },
+  { stars: 90, reward: { kind: "coins", amount: 1000 } },
+  { stars: 105, reward: { kind: "chest", tier: "legend" } },
+  { stars: 120, reward: { kind: "item", id: "title-hero" } }
+];
+var defaultAdv = () => ({ stars: {}, best: {}, claimed: [] });
+var FOES = ["kage", "boulon", "champi", "rainette", "bruno", "renard", "bulle", "pingo"];
+function advMatchConfig(l, me, seed) {
+  const pool = FOES.filter((c) => c !== me.characterId && c !== l.boss?.characterId);
+  let k = seed % pool.length;
+  const players = [{ ...me, isBot: false }];
+  if (l.boss)
+    players.push({ name: l.boss.name, characterId: l.boss.characterId, skinId: l.boss.skinId, isBot: true, difficulty: l.boss.difficulty });
+  for (const d of l.bots) {
+    const id = pool[k++ % pool.length];
+    players.push({ name: getCharacter(id).name, characterId: id, isBot: true, difficulty: d });
+  }
+  return { seed, map: getMap(l.mapId), modeId: l.modeId, players, adventure: l.rules };
+}
+
+// src/meta/challenge.ts
+var WEEK = 7 * 86400000;
+function challengeWeek(now) {
+  const d = new Date(now);
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - (d.getUTCDay() + 6) % 7)).toISOString().slice(0, 10);
+}
+var challengeEnd = (week) => Date.parse(week + "T00:00:00Z") + WEEK;
+var isWeekId = (w) => typeof w === "string" && /^\d{4}-\d{2}-\d{2}$/.test(w) && challengeWeek(Date.parse(w + "T00:00:00Z")) === w;
+var D = (...d) => d;
+var CHALLENGES = [
+  { name: "Casseur express", gold: 7000, level: { goal: "crates", modeId: "classic", mapId: "forest", bots: D("normal"), rules: { goal: "crates", target: 20, duration: 90, stars: [999, 0] } } },
+  { name: "Patate royale", gold: 6200, level: { goal: "win", modeId: "potato", mapId: "castle", bots: D("normal", "normal", "hard"), rules: { goal: "win", duration: 120, stars: [999, 0] } } },
+  { name: "Fièvre de l'or", gold: 6500, level: { goal: "gold", modeId: "gold", mapId: "island", bots: D("normal", "hard"), rules: { goal: "gold", target: 30, duration: 110, stars: [999, 0] } } },
+  { name: "Seul contre trois", gold: 7500, level: { goal: "win", modeId: "classic", mapId: "temple", bots: D("normal", "hard", "hard"), rules: { goal: "win", duration: 150, stars: [999, 0] } } },
+  { name: "Le réveil du dragon", gold: 7800, level: { goal: "boss", modeId: "classic", mapId: "volcano", bots: [], rules: { goal: "boss", duration: 180, stars: [999, 0], boss: { hp: 4, bombs: 4, range: 4, speed: 0.25 } }, boss: { characterId: "drako", name: "Drako le Dragon", difficulty: "normal" } } },
+  { name: "Tempête de bombes", gold: 5600, level: { goal: "survive", modeId: "chaos", mapId: "beach", bots: D("normal", "hard", "normal"), rules: { goal: "survive", target: 60, duration: 60, stars: [999, 0] } } },
+  { name: "Le trésor du pharaon", gold: 6300, level: { goal: "gold", modeId: "gold", mapId: "pyramid", bots: D("hard", "hard"), rules: { goal: "gold", target: 32, duration: 120, stars: [999, 0] } } },
+  { name: "Duel au sommet", gold: 8000, level: { goal: "win", modeId: "classic", mapId: "ice", bots: D("expert"), rules: { goal: "win", duration: 120, stars: [999, 0] } } }
+];
+var defOf = (week) => CHALLENGES[((Math.floor(Date.parse(week + "T00:00:00Z") / WEEK) + 4) % CHALLENGES.length + CHALLENGES.length) % CHALLENGES.length];
+function challengeLevel(week) {
+  return { id: `C-${week}`, world: 0, n: 0, ...defOf(week).level };
+}
+function challengeSeed(week) {
+  let h = 2166136261;
+  for (const c of "defi-" + week)
+    h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  return h >>> 1;
+}
+var challengeConfig = (week, me) => advMatchConfig(challengeLevel(week), me, challengeSeed(week));
+function challengeScore(m) {
+  const a = m.adv;
+  if (!a)
+    return 0;
+  const me = m.players[0];
+  const [cur, goal] = a.progress();
+  const main = a.won ? 5000 + Math.round(Math.max(0, a.duration - a.doneAt) * 40) : Math.round(4500 * Math.min(1, goal ? cur / goal : 0));
+  return main + me.stats.kills * 200 + me.stats.blocksDestroyed * 10;
+}
+var defaultChallenge = () => ({ week: "", best: 0, tries: 0, medals: 0, prize: "" });
+function cleanChallenge(raw) {
+  const r = raw ?? {};
+  const n = (v, max) => Math.max(0, Math.min(max, Math.floor(Number(v) || 0)));
+  return { week: isWeekId(r.week) ? r.week : "", best: n(r.best, 99999), tries: n(r.tries, 99999), medals: n(r.medals, 3), prize: isWeekId(r.prize) ? r.prize : "" };
 }
 
 // server/leaderboard.ts
@@ -7249,7 +7731,7 @@ class LeaderboardService {
   async ticket(b, canCreate) {
     await this.ready();
     this.rollWeek();
-    if (b.comp !== 2)
+    if (b.comp !== 2 && b.comp !== 3)
       return { error: "Mets le jeu à jour pour jouer en Compétition.", status: 400 };
     let id = typeof b.id === "string" ? b.id : "";
     let secret;
@@ -7263,7 +7745,7 @@ class LeaderboardService {
     p.n = cleanLbName(b.name ?? p.n);
     this.settleOpen(p);
     const local = Math.max(0, Math.min(1e5, Math.floor(Number(b.pts) || 0)));
-    const t = { id: randomBytes2(8).toString("base64url"), seed: randomBytes2(4).readUInt32BE(0) >>> 1, at: this.now(), mode: compMode(() => randomBytes2(4).readUInt32BE(0) / 2 ** 32), bots: compBots(Math.max(p.p, local)) };
+    const t = { id: randomBytes2(8).toString("base64url"), seed: randomBytes2(4).readUInt32BE(0) >>> 1, at: this.now(), mode: compMode(() => randomBytes2(4).readUInt32BE(0) / 2 ** 32, b.comp === 3 ? RANK_RULES.modes : RANK_RULES.modes.filter((m) => !NEW_MODES.includes(m))), bots: compBots(Math.max(p.p, local)) };
     p.t = t;
     p.s = this.now();
     this.touch();
@@ -7298,7 +7780,7 @@ class LeaderboardService {
       return { ok: false, error: "serveur occupé, réessaie plus tard", status: 503 };
     p.t = null;
     this.touch();
-    const out = await this.enqueue(spec, Array.isArray(b.log) ? b.log : []);
+    const { out } = await this.enqueue(spec, Array.isArray(b.log) ? b.log : []);
     const elapsed = this.now() - t.at;
     let pl;
     let won = false;
@@ -7325,7 +7807,7 @@ class LeaderboardService {
         let out = null;
         while (!(out = r.run(this.chunk)))
           await new Promise((ok) => setImmediate(ok));
-        resolve(out);
+        resolve({ out, match: r.match });
       });
       this.drain();
     });
@@ -7343,6 +7825,70 @@ class LeaderboardService {
       }
     }
     this.busy = false;
+  }
+  rollChallenge() {
+    const week = challengeWeek(this.now());
+    if (this.doc.ch?.week !== week) {
+      if (this.doc.ch)
+        this.doc.chLast = { week: this.doc.ch.week, top: this.chRanking().slice(0, 10) };
+      this.doc.ch = { week, s: {} };
+      this.touch();
+    }
+    return this.doc.ch;
+  }
+  chRanking() {
+    const s = this.doc.ch?.s ?? {};
+    const P = this.doc.players;
+    return Object.keys(s).filter((id) => P[id] && !P[id].x).sort((a, b) => s[b] - s[a] || P[a].s - P[b].s);
+  }
+  async challengeSubmit(b, canCreate) {
+    await this.ready();
+    const week = this.rollChallenge().week;
+    if (!isWeekId(b.week) || b.week !== week)
+      return { ok: false, error: "Ce défi est terminé, un nouveau t'attend !", status: 409 };
+    if (!CHARACTERS.some((c) => c.id === b.characterId))
+      return { ok: false, error: "personnage", status: 400 };
+    if (this.queue.length > 40)
+      return { ok: false, error: "serveur occupé, réessaie plus tard", status: 503 };
+    let id = typeof b.id === "string" ? b.id : "";
+    let secret;
+    let p = this.player(b.id, b.secret);
+    if (!p) {
+      if (!canCreate())
+        return { ok: false, error: "Trop de nouveaux joueurs depuis cette adresse.", status: 429 };
+      ({ id, secret, p } = this.create(cleanLbName(b.name)));
+    }
+    p.n = cleanLbName(b.name ?? p.n);
+    const cfg = challengeConfig(week, { name: "joueur", characterId: b.characterId, isBot: false });
+    const { out, match } = await this.enqueue(cfg, Array.isArray(b.log) ? b.log : []);
+    if (match.phase !== "over" || out.ticks < 60)
+      return { ok: false, error: "partie incomplète", status: 400, id, secret };
+    const score = challengeScore(match);
+    const ch = this.rollChallenge();
+    if (ch.week === week && score > (ch.s[id] ?? 0)) {
+      ch.s[id] = score;
+      p.s = this.now();
+      this.touch();
+    }
+    const pos = this.chRanking().indexOf(id) + 1;
+    return { ok: true, id, secret, score, best: ch.s[id] ?? score, pos: pos || null };
+  }
+  async challengeTop(id, limit) {
+    await this.ready();
+    const ch = this.rollChallenge();
+    const ids = this.chRanking();
+    const P = this.doc.players;
+    const last = this.doc.chLast;
+    const mine = id ? ids.indexOf(id) : -1;
+    const lastPos = id && last ? last.top.indexOf(id) : -1;
+    return {
+      week: ch.week,
+      ends: challengeEnd(ch.week),
+      total: ids.length,
+      entries: ids.slice(0, limit).map((pid) => ({ n: P[pid].n, p: ch.s[pid], ...pid === id ? { me: true } : {} })),
+      me: mine >= 0 ? { pos: mine + 1, p: ch.s[id] } : null,
+      last: last ? { week: last.week, pos: lastPos >= 0 ? lastPos + 1 : null } : null
+    };
   }
   ranking(board) {
     const wk = weekOf(this.now());
@@ -7466,6 +8012,17 @@ function leaderboardRoutes(svc, adminToken, corsOrigin) {
           return reply(429, { error: "Trop de requêtes" });
         const r = await svc.ticket(await readJson2(req, 4096), () => createLimit.allow(ip));
         return "error" in r ? reply(r.status ?? 400, { error: r.error }) : reply(200, r);
+      }
+      if (path === "/api/lb/challenge" && req.method === "GET") {
+        if (!readLimit.allow(ip))
+          return reply(429, { error: "Trop de requêtes" });
+        return reply(200, await svc.challengeTop(query.get("id"), Math.max(1, Math.min(100, Number(query.get("limit")) || 50))));
+      }
+      if (path === "/api/lb/challenge" && req.method === "POST") {
+        if (!submitLimit.allow(ip))
+          return reply(429, { error: "Trop de requêtes" });
+        const r = await svc.challengeSubmit(await readJson2(req, 1200000), () => createLimit.allow(ip));
+        return reply(r.ok ? 200 : r.status ?? 400, r);
       }
       if (path === "/api/lb/cancel" && req.method === "POST")
         return reply(200, await svc.cancel(await readJson2(req, 4096)));
@@ -7740,132 +8297,14 @@ var announce_default = {
   }
 };
 
-// src/meta/adventure.ts
-var W = [
-  {
-    name: "Forêt enchantée",
-    emoji: "\uD83C\uDF32",
-    sky: ["#7fd6ff", "#c9f3ff"],
-    ground: "#5fbf4a",
-    coins: 50,
-    chest: "rare",
-    rows: [
-      ["crates", "forest", [], 60, 8, [35, 22]],
-      ["win", "forest", ["easy"], 120, 0, [70, 40]],
-      ["gold", "forest", ["easy"], 90, 12, [60, 40]],
-      ["crates", "forest", ["easy"], 90, 14, [60, 40]],
-      ["win", "labyrinth", ["easy", "easy"], 120, 0, [80, 50]],
-      ["survive", "forest", ["easy", "easy"], 45, 45, [1, 2], "chaos"],
-      ["gold", "mine", ["easy", "easy"], 100, 20, [70, 45]],
-      ["win", "forest", ["easy", "easy", "easy"], 150, 0, [90, 60]],
-      ["crates", "forest", ["easy", "easy"], 100, 18, [70, 50]]
-    ],
-    boss: { map: "forest", characterId: "bruno", name: "Bruno le Colosse", difficulty: "normal", rules: { hp: 3, bombs: 3, range: 3, speed: 0.2 }, minions: [], stars: [80, 50] }
-  },
-  {
-    name: "Plage aux trésors",
-    emoji: "\uD83C\uDFD6️",
-    sky: ["#5ec8ff", "#bff0ff"],
-    ground: "#f2d48a",
-    coins: 75,
-    chest: "epic",
-    rows: [
-      ["win", "beach", ["normal"], 120, 0, [60, 35]],
-      ["gold", "island", ["easy", "normal"], 100, 20, [65, 45]],
-      ["crates", "beach", ["normal"], 90, 18, [60, 40]],
-      ["survive", "beach", ["normal", "easy"], 60, 60, [1, 2], "chaos"],
-      ["win", "beach", ["normal", "normal"], 120, 0, [80, 50]],
-      ["gold", "island", ["normal", "normal"], 110, 28, [80, 55]],
-      ["crates", "beach", ["normal", "normal"], 100, 20, [75, 50]],
-      ["win", "beach", ["normal", "normal", "easy"], 150, 0, [90, 60]],
-      ["survive", "island", ["normal", "normal", "normal"], 75, 75, [1, 3], "chaos"]
-    ],
-    boss: { map: "beach", characterId: "rainette", skinId: "rainette-royale", name: "Reine Rainette", difficulty: "normal", rules: { hp: 4, bombs: 3, range: 4, speed: 0.25 }, minions: [], stars: [90, 55] }
-  },
-  {
-    name: "Village enneigé",
-    emoji: "❄️",
-    sky: ["#9fd8ff", "#eef8ff"],
-    ground: "#dff2ff",
-    coins: 100,
-    chest: "epic",
-    rows: [
-      ["win", "xmas", ["hard"], 150, 0, [70, 45]],
-      ["crates", "xmas", ["normal"], 90, 20, [65, 45]],
-      ["gold", "xmas", ["normal", "hard"], 110, 22, [75, 55]],
-      ["survive", "xmas", ["hard", "normal"], 60, 60, [1, 2], "chaos"],
-      ["win", "castle", ["hard", "normal"], 150, 0, [80, 50]],
-      ["gold", "pyramid", ["hard", "hard"], 110, 30, [80, 55]],
-      ["crates", "xmas", ["hard"], 100, 22, [75, 50]],
-      ["win", "xmas", ["hard", "normal", "normal"], 150, 0, [95, 65]],
-      ["survive", "castle", ["hard", "hard", "hard"], 75, 75, [1, 3], "chaos"]
-    ],
-    boss: { map: "xmas", characterId: "pingo", name: "Pingo l'Impitoyable", difficulty: "normal", rules: { hp: 4, bombs: 4, range: 4, speed: 0.3 }, minions: [], stars: [100, 65] }
-  },
-  {
-    name: "Volcan infernal",
-    emoji: "\uD83C\uDF0B",
-    sky: ["#3a1530", "#ff7a3c"],
-    ground: "#5a2a22",
-    coins: 150,
-    chest: "legend",
-    rows: [
-      ["win", "volcano", ["expert"], 120, 0, [60, 35]],
-      ["gold", "vault", ["hard", "expert"], 100, 28, [75, 50]],
-      ["crates", "volcano", ["hard"], 100, 20, [70, 50]],
-      ["survive", "volcano", ["expert", "hard"], 60, 60, [1, 2], "chaos"],
-      ["win", "temple", ["expert", "hard"], 150, 0, [80, 55]],
-      ["gold", "western", ["expert", "expert"], 110, 32, [85, 60]],
-      ["crates", "volcano", ["hard", "normal"], 110, 18, [80, 55]],
-      ["win", "factory", ["expert", "expert", "hard"], 150, 0, [100, 70]],
-      ["survive", "volcano", ["expert", "expert", "expert"], 90, 90, [1, 3], "chaos"]
-    ],
-    boss: { map: "volcano", characterId: "drako", name: "Drako le Dragon", difficulty: "normal", rules: { hp: 5, bombs: 4, range: 5, speed: 0.3 }, minions: [], stars: [110, 70] }
-  }
-];
-var ADV_WORLDS = W.map((w, wi) => {
-  const world = wi + 1;
-  const levels = w.rows.map((r, i) => {
-    const [goal, mapId, bots, duration, target, stars, mode] = r;
-    return {
-      id: `${world}-${i + 1}`,
-      world,
-      n: i + 1,
-      goal,
-      mapId,
-      bots,
-      modeId: goal === "gold" ? "gold" : mode === "chaos" ? "chaos" : "classic",
-      rules: { goal, duration, target: target || undefined, stars }
-    };
-  });
-  const b = w.boss;
-  levels.push({
-    id: `${world}-10`,
-    world,
-    n: 10,
-    goal: "boss",
-    mapId: b.map,
-    bots: b.minions,
-    modeId: "classic",
-    rules: { goal: "boss", duration: 180, stars: b.stars, boss: b.rules },
-    boss: { characterId: b.characterId, skinId: b.skinId, name: b.name, difficulty: b.difficulty }
-  });
-  return { n: world, name: w.name, emoji: w.emoji, sky: w.sky, ground: w.ground, levels, coins: w.coins, bossChest: w.chest };
-});
-var ADV_LEVELS = ADV_WORLDS.flatMap((w) => w.levels);
-var ADV_MAX_STARS = ADV_LEVELS.length * 3;
-var ADV_MILESTONES = [
-  { stars: 10, reward: { kind: "chest", tier: "rare" } },
-  { stars: 20, reward: { kind: "coins", amount: 300 } },
-  { stars: 30, reward: { kind: "item", id: "title-explorer" } },
-  { stars: 45, reward: { kind: "chest", tier: "epic" } },
-  { stars: 60, reward: { kind: "bombers", amount: 30 } },
-  { stars: 75, reward: { kind: "chest", tier: "epic" } },
-  { stars: 90, reward: { kind: "coins", amount: 1000 } },
-  { stars: 105, reward: { kind: "chest", tier: "legend" } },
-  { stars: 120, reward: { kind: "item", id: "title-hero" } }
-];
-var defaultAdv = () => ({ stars: {}, best: {}, claimed: [] });
+// src/meta/tower.ts
+var defaultTower = () => ({ floor: 1, best: 0 });
+function cleanTower(raw) {
+  const r = raw ?? {};
+  const int = (v, min) => Math.max(min, Math.min(9999, Math.floor(Number(v) || 0)));
+  const best = int(r.best, 0);
+  return { best, floor: Math.min(best + 1, int(r.floor, 1)) };
+}
 
 // src/meta/advent.ts
 var defaultAdvent = () => ({ year: 0, days: [] });
@@ -7895,7 +8334,7 @@ function defaultProfile() {
     bestSurvival: 0,
     characterId: "renard",
     equippedSkins: {},
-    equipped: { accessory: null, trail: DEFAULT_TRAIL, emotes: [...DEFAULT_EMOTES], boom: DEFAULT_BOOM, title: DEFAULT_TITLE },
+    equipped: { accessory: null, trail: DEFAULT_TRAIL, emotes: [...DEFAULT_EMOTES], boom: DEFAULT_BOOM, title: DEFAULT_TITLE, pet: DEFAULT_PET },
     owned: [],
     ownedCharacters: [...DEFAULT_CHARACTERS],
     daily: { last: null, streak: 0 },
@@ -7903,6 +8342,9 @@ function defaultProfile() {
     weekly: { week: "", list: [] },
     pass: defaultPass(),
     adv: defaultAdv(),
+    pets: {},
+    tower: defaultTower(),
+    chal: defaultChallenge(),
     advent: defaultAdvent(),
     mastery: {},
     achievements: {},
@@ -7946,6 +8388,9 @@ function migrate(data) {
     chests: { ...base.chests, ...data.chests ?? {} },
     pass: { ...base.pass, ...data.pass ?? {} },
     adv: { ...base.adv, ...data.adv ?? {} },
+    pets: cleanPets(data.pets),
+    tower: cleanTower(data.tower),
+    chal: cleanChallenge(data.chal),
     advent: { year: Number(data.advent?.year) || 0, days: Array.isArray(data.advent?.days) ? [...new Set(data.advent.days.map(Number).filter((n) => n >= 1 && n <= 24))] : [] },
     rank: { ...base.rank, ...data.rank ?? {} },
     stats: { ...base.stats, ...data.stats ?? {} },
@@ -7991,6 +8436,8 @@ function migrate(data) {
     p.equipped.emotes = [...base.equipped.emotes];
   if (!getBoom(p.equipped.boom) || getBoom(p.equipped.boom).id !== p.equipped.boom || !has(p.equipped.boom))
     p.equipped.boom = base.equipped.boom;
+  if (p.equipped.pet && (!has(p.equipped.pet) || getItem(p.equipped.pet)?.kind !== "pet"))
+    p.equipped.pet = base.equipped.pet;
   if (!getTitle(p.equipped.title) || !has(p.equipped.title))
     p.equipped.title = base.equipped.title;
   p.level = Math.min(LEVEL_MAX, Math.max(1, Math.floor(p.level)));
@@ -8142,6 +8589,8 @@ function onMessage(conn, raw, state) {
     c.accessoryId = cosm(msg.accessoryId);
     c.trailId = cosm(msg.trailId);
     c.boomId = cosm(msg.boomId);
+    c.petId = cosm(msg.petId);
+    c.app = isVersion(msg.app) ? msg.app : undefined;
     send(token, { t: "welcome", you: c.id, v: PROTOCOL_VERSION });
     if (c.room)
       lobby.reconnect(c);
@@ -8188,6 +8637,7 @@ function onMessage(conn, raw, state) {
       c.accessoryId = cosm(msg.accessoryId);
       c.trailId = cosm(msg.trailId);
       c.boomId = cosm(msg.boomId);
+      c.petId = cosm(msg.petId);
       lobby.updateProfile(c);
       break;
     case "setSettings":

@@ -8,6 +8,7 @@ import { getEmote, getTrail, type EmoteDef } from "../core/cosmetics";
 import { drawCharacter, headTopOffset, lookOf, type CharPose, type Expr } from "../render/bodies";
 import { abilityBurst, emitAura, emitTrail } from "../render/charfx";
 import { EMOTE_DURATION, drawEmoteBubble } from "../render/emote";
+import { drawPet } from "../render/pets";
 import { Particles } from "../render/particles";
 
 export interface StageLook {
@@ -15,6 +16,7 @@ export interface StageLook {
   skinId?: string;
   accessoryId?: string | null;
   trailId?: string;
+  petId?: string | null;
 }
 
 export const RARITY_COLOR: Record<Rarity, string> = {
@@ -44,6 +46,8 @@ export class Stage {
   private trailAcc = { t: 0, step: 0 };
   /** emotes que le personnage peut lancer tout seul (accueil) */
   idleEmotes: string[] = [];
+  /** aperçu d'un compagnon : en grand, devant */
+  petPreview = false;
   /** aperçu d'un effet d'explosion (boutique / collection) */
   boomPreview: string | null = null;
   private boomAt = -10;
@@ -266,6 +270,12 @@ export class Stage {
     // danse : petits rebonds en rythme
     const bob = dancing ? Math.abs(Math.sin((sinceAct / 0.32) * Math.PI)) * s * 0.06 : 0;
     drawCharacter(ctx, cx, cy - bob, s, look, pose, "#1a1626");
+    if (this.look.petId) {
+      // le compagnon attend à côté (en grand et devant quand on le choisit)
+      const big = this.petPreview;
+      const k = big ? 0.72 : 0.44;
+      drawPet(ctx, cx - s * (big ? 0.5 : 0.62), cy + s * (big ? 0.46 : 0.36), s * k, this.look.petId, { t, face: 1, moving: running, happy: this.mode === "win" || this.mode === "happy" || this.act === "hop" || dancing });
+    }
     this.P.draw(ctx, cx, cy, s);
     if (this.emote) {
       const age = t - this.emote.at;

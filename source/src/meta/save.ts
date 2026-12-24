@@ -1,4 +1,7 @@
 import { ADV_LEVELS, ADV_MILESTONES } from "./adventure";
+import { cleanPets } from "./pets";
+import { cleanTower } from "./tower";
+import { cleanChallenge } from "./challenge";
 import { CHARACTERS } from "../core/characters";
 import { EMOTE_SLOTS, getBoom, getEmote, getTitle, getTrail } from "../core/cosmetics";
 import { CHEST_ORDER, LEVEL_MAX, levelXp, MASTERY_MAX, masteryXp, RANK_RULES } from "./progress-config";
@@ -71,6 +74,9 @@ export function migrate(data: Partial<Profile> & { ownedSkins?: string[]; versio
     chests: { ...base.chests, ...(data.chests ?? {}) },
     pass: { ...base.pass, ...(data.pass ?? {}) },
     adv: { ...base.adv, ...(data.adv ?? {}) },
+    pets: cleanPets(data.pets),
+    tower: cleanTower(data.tower),
+    chal: cleanChallenge(data.chal),
     advent: { year: Number(data.advent?.year) || 0, days: Array.isArray(data.advent?.days) ? [...new Set(data.advent!.days.map(Number).filter((n) => n >= 1 && n <= 24))] : [] },
     rank: { ...base.rank, ...(data.rank ?? {}) },
     stats: { ...base.stats, ...(data.stats ?? {}) },
@@ -111,6 +117,7 @@ export function migrate(data: Partial<Profile> & { ownedSkins?: string[]; versio
   p.equipped.emotes = (p.equipped.emotes ?? []).filter((id) => getEmote(id) && has(id)).slice(0, EMOTE_SLOTS);
   if (!p.equipped.emotes.length) p.equipped.emotes = [...base.equipped.emotes];
   if (!getBoom(p.equipped.boom) || getBoom(p.equipped.boom).id !== p.equipped.boom || !has(p.equipped.boom)) p.equipped.boom = base.equipped.boom;
+  if (p.equipped.pet && (!has(p.equipped.pet) || getItem(p.equipped.pet)?.kind !== "pet")) p.equipped.pet = base.equipped.pet;
   if (!getTitle(p.equipped.title) || !has(p.equipped.title)) p.equipped.title = base.equipped.title;
   // ---- progression (v3)
   p.level = Math.min(LEVEL_MAX, Math.max(1, Math.floor(p.level)));

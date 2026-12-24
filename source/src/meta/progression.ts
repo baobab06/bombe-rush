@@ -5,6 +5,8 @@
  */
 import { checkAchievements } from "./achievements";
 import { addXp, type Granted } from "./grants";
+import { addPetXp, petBonus, petPerk, type PetGain } from "./pets";
+import { getPet } from "../core/pets";
 import { addMastery, type MasteryGain } from "./mastery";
 import { LEVEL_MAX, XP_BY_PLACE, XP_DRAW_COLUMN, levelXp } from "./progress-config";
 import type { AchievementDef } from "./progress-config";
@@ -51,6 +53,8 @@ export interface RewardSummary {
   /** la transaction de pièces (unique) de cette partie */
   tx: CoinTransaction;
   mastery: MasteryGain | null;
+  /** expérience du compagnon équipé */
+  pet: PetGain | null;
   /** récompenses gagnées (niveaux, maîtrise, rang, série) */
   granted: Granted[];
   missionsDone: MissionDef[];
@@ -83,8 +87,11 @@ export function applyMatch(p: Profile, o: MatchOutcome, ctx: MatchContext, now =
   const tx = settleMatch(p, ctx, placementOf(o), now);
   if (!tx) return null;
   const granted: Granted[] = [...(tx.streakBonus ?? []), ...(tx.rank?.granted ?? [])];
-  const xp = placeXp(tx.column, o.draw);
-  const lines: XpLine[] = [{ label: o.draw ? "Égalité" : ORD[tx.column - 1] ?? "Partie", xp }];
+  const base = placeXp(tx.column, o.draw);
+  const petXp = petBonus(p, "xp", base);
+  const xp = base + petXp;
+  const lines: XpLine[] = [{ label: o.draw ? "Égalité" : ORD[tx.column - 1] ?? "Partie", xp: base }];
+  if (petXp) lines.push({ label: getPet(p.equipped.pet)!.name, xp: petXp });
   const streakXp = tx.streakBonus?.find((g) => g.reward.kind === "xp");
   if (streakXp && streakXp.reward.kind === "xp") lines.push({ label: `Série de ${tx.streak}`, xp: streakXp.reward.amount });
   // statistiques
@@ -102,7 +109,7 @@ export function applyMatch(p: Profile, o: MatchOutcome, ctx: MatchContext, now =
   if ((o.modeId ?? ctx.modeId) === "chaos") p.stats.chaosPlayed++;
   if (ctx.online) p.stats.onlinePlayed++;
   // maîtrise : seulement le personnage joué
-  const mastery = o.characterId ? addMastery(p, o.characterId, xp, o.kills, o.won) : null;
+  const mastery = o.characterId ? addMastery(p, o.characterId, base + petBonus(p, "mastery", base), o.kills, o.won) : null;
   if (mastery) granted.push(...mastery.granted);
   // XP du compte (+ récompenses de niveau)
   addXp(p, xp, granted);
@@ -114,7 +121,9 @@ export function applyMatch(p: Profile, o: MatchOutcome, ctx: MatchContext, now =
     now,
   );
   const achievements = checkAchievements(p, now.getTime());
-  const pass = addPassStars(p, passStarsFor(tx.place, o.draw), now.getTime());
+  const pass = addPassStars(p, passStarsFor(tx.place, o.draw) + Math.floor(petPerk(p, "stars")), now.getTime());
+  // le compagnon progresse après avoir donné son bonus
+  const pet = addPetXp(p, base);
   return {
     xp: xp + (streakXp && streakXp.reward.kind === "xp" ? streakXp.reward.amount : 0),
     lines,
@@ -125,6 +134,7 @@ export function applyMatch(p: Profile, o: MatchOutcome, ctx: MatchContext, now =
     levelsGained: p.level - levelBefore,
     tx,
     mastery,
+    pet,
     granted,
     missionsDone,
     weeklyDone,

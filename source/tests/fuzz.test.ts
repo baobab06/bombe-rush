@@ -72,7 +72,7 @@ function invariants(m: Match): string[] {
   return bad;
 }
 
-const NAMES = ["classic", "chaos", "koth"] as const;
+const NAMES = ["classic", "chaos", "koth", "team", "potato"] as const;
 
 console.log("Parties aléatoires : toutes capacités, appuis au hasard, invariants à chaque image");
 {

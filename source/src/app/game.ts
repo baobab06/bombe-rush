@@ -2,8 +2,10 @@ import { audio } from "../audio/audio";
 import { CHARACTERS, getCharacter, skinsOf } from "../core/characters";
 import { CHAOS_EVENTS } from "../core/chaos";
 import { ACCESSORIES, EMOTES, BOOMS, TRAILS } from "../core/cosmetics";
+import { PETS } from "../core/pets";
 import { lookOf } from "../render/bodies";
 import { HILL_RULES } from "../core/hill";
+import { isTeamModeId } from "../core/modes";
 import { TEAM_COLORS } from "../core/rules";
 import { computeDanger } from "../ai/danger";
 import { DT, RULES } from "../core/rules";
@@ -33,6 +35,7 @@ export interface GameSetup {
   accessoryId?: string;
   trailId?: string;
   boomId?: string;
+  petId?: string;
   playerName: string;
   /** mode Compétition : trophées en jeu, niveau de chaque adversaire imposé */
   comp?: boolean;
@@ -49,6 +52,7 @@ function randomLook(characterId: string, flashy: boolean) {
     skinId: flashy || Math.random() < 0.6 ? pick(sk).id : sk[0].id,
     trailId: flashy || Math.random() < 0.5 ? pick(TRAILS).id : undefined,
     accessoryId: Math.random() < (flashy ? 0.4 : 0.2) ? pick(ACCESSORIES).id : undefined,
+    petId: Math.random() < (flashy ? 0.8 : 0.5) ? pick(PETS.filter((b) => !b.exclusive)).id : undefined,
     boomId: flashy || Math.random() < 0.35 ? pick(BOOMS.filter((b) => !b.exclusive)).id : undefined,
   };
 }
@@ -139,9 +143,10 @@ export class GameScreen {
   /** le mode spectateur vient de commencer / changer (main.ts met l'interface à jour) */
   onSpectate: (() => void) | null = null;
 
-  /** Spectateur possible : partie en ligne en salle privée, mode Chaos. */
+  /** Spectateur possible : coéquipier encore en jeu (Équipes), ou salle privée en mode Chaos. */
   get canSpectate(): boolean {
     const s = this.session as (GameSession & { spectate?: boolean }) | null;
+    if (s && !this.demo && s.match.teams && !s.match.respawns) return true;
     return !!s && this.online && !!s.spectate && s.match.config.modeId === "chaos";
   }
 
@@ -170,7 +175,10 @@ export class GameScreen {
     this.controls.enabled = false;
     // on suit en priorité celui qui nous a éliminé, sinon le premier encore en vie
     const list = this.watchable();
-    this.watchId = list.includes(this.killedBy) ? this.killedBy : (list[0] ?? -1);
+    // Équipes : d'abord son coéquipier
+    const mt = this.session?.match;
+    const mate = list.find((id) => mt?.sameTeam(id, this.session!.localPlayer));
+    this.watchId = mate !== undefined ? mate : list.includes(this.killedBy) ? this.killedBy : (list[0] ?? -1);
     this.renderer.watchId = this.watchId;
     this.onSpectate?.();
   }
@@ -199,12 +207,20 @@ export class GameScreen {
   adventure: MatchConfig | null = null;
 
   /** Niveau du mode Aventure : le joueur est toujours le joueur 0. */
-  startAdventure(cfg: MatchConfig) {
+  startAdventure(cfg: MatchConfig, record = false) {
     this.demo = false;
     this.training = false;
     this.setup = null;
     this.adventure = cfg;
-    this.attach(new LocalSession(cfg, 0), 0);
+    const s = new LocalSession(cfg, 0);
+    // Défi de la semaine : commandes enregistrées, le serveur rejoue la partie
+    if (record) s.recorder = new InputRecorder();
+    this.attach(s, 0);
+  }
+
+  /** Commandes enregistrées de la partie en cours (Défi de la semaine). */
+  recordedLog(): number[] | null {
+    return this.session instanceof LocalSession ? this.session.recorder?.log ?? null : null;
   }
 
   startDemo() {
@@ -227,9 +243,9 @@ export class GameScreen {
       .map((c) => c.id)
       .sort(() => Math.random() - 0.5);
     const players: PlayerSlot[] = [
-      { name: setup.playerName, characterId: setup.characterId, skinId: setup.skinId, accessoryId: setup.accessoryId, trailId: setup.trailId, boomId: setup.boomId, isBot: false },
+      { name: setup.playerName, characterId: setup.characterId, skinId: setup.skinId, accessoryId: setup.accessoryId, trailId: setup.trailId, boomId: setup.boomId, petId: setup.petId, isBot: false },
       // Domination = 2 contre 2 : toujours 3 bots (un coéquipier, deux adversaires)
-      ...others.slice(0, setup.modeId === "koth" ? 3 : setup.botCount).map((id, i) => ({
+      ...others.slice(0, isTeamModeId(setup.modeId) ? 3 : setup.botCount).map((id, i) => ({
         name: getCharacter(id).name, characterId: id, ...randomLook(id, false), isBot: true, difficulty: setup.botDifficulties?.[i] ?? setup.difficulty,
       })),
     ];
@@ -395,8 +411,12 @@ export class GameScreen {
     this.anyKill = true;
     // fin de partie à élimination : il ne reste qu'un joueur → ralenti
     const left = m.players.filter((p) => p.alive);
-    const lastKill = !m.respawns && !m.hill && left.length <= 1;
+    const lastKill = !m.respawns && !m.hill && m.sidesLeft <= 1;
     if (lastKill) this.slowUntil = performance.now() + 1100;
+    if (lastKill && m.teams) {
+      if (left.some((p) => m.teamOf(p.id) === m.teamOf(meId))) this.onAnnounce?.("VICTOIRE D'ÉQUIPE !", "🤝 Bien joué", "gold");
+      return;
+    }
     if (killer !== meId || victim === meId) {
       if (lastKill && left[0]?.id === meId) this.onAnnounce?.("DERNIER SURVIVANT !", "👑 Bien joué", "gold");
       return;
@@ -421,6 +441,11 @@ export class GameScreen {
     const me = m.players[meId];
     if (!me?.alive || m.phase !== "playing" || me.shieldTime > 0) {
       this.dangerIn = 0;
+      return;
+    }
+    // Patate chaude : le danger, c'est la patate dans les mains
+    if (m.potato) {
+      this.dangerIn = m.potato.holder === meId && m.potato.fuse < 5 ? Math.max(0.05, m.potato.fuse / 2) : 0;
       return;
     }
     const d = computeDanger(m, undefined, meId);
@@ -534,7 +559,13 @@ export class GameScreen {
       audio.play("tick", 0.95 - k * 0.4);
       this.tickTimer = 0.055 + k * 0.15;
     }
-    audio.setIntensity(m.suddenDeath ? 1 : m.aliveCount <= 2 ? 0.5 : 0);
+    // Patate chaude : tic-tac de la mèche, plus fort quand c'est moi qui l'ai
+    const pt = m.potato;
+    if (!this.finished && pt && pt.holder >= 0 && pt.fuse < 6 && this.tickTimer <= 0) {
+      audio.play("tick", pt.holder === s.localPlayer ? 1 : 0.35);
+      this.tickTimer = 0.09 + (pt.fuse / 6) * 0.35;
+    }
+    audio.setIntensity(pt ? (pt.holder >= 0 && pt.fuse < 6 ? 1 : 0.5) : m.suddenDeath ? 1 : m.aliveCount <= 2 ? 0.5 : 0);
 
     // entraînement : pas de fin de partie, seulement les objectifs du tutoriel
     if (this.training) {
@@ -554,7 +585,7 @@ export class GameScreen {
     }
     // Chaos en salle privée : éliminé, on reste pour regarder la fin de la manche
     if (!this.finished && this.finishTimer < 0 && !me.alive && !m.respawns && m.phase !== "over" && this.canSpectate) {
-      if (!this.result) {
+      if (!this.result && !m.waitsForEnd) {
         // la place est connue : règlement tout de suite (comme sans spectateur)
         this.result = this.computeResult();
         this.onOutcome?.(this.result);
@@ -574,10 +605,13 @@ export class GameScreen {
     } else if (!this.finished && this.finishTimer < 0 && this.spectating && m.phase === "over") {
       // fin de la manche : écran de résultats (classement final)
       this.finishTimer = 1.4;
+      // Équipes : l'issue n'est connue que maintenant, on la règle ici
+      const late = !this.result;
       this.result = this.computeResult();
+      if (late) this.onOutcome?.(this.result);
     } else if (!this.finished && this.finishTimer < 0) {
       // (Roi de la colline : on réapparaît, la partie continue)
-      if (!me.alive && !m.respawns) this.finishTimer = 1.8;
+      if (!me.alive && !m.waitsForEnd) this.finishTimer = 1.8;
       else if (m.phase === "over") this.finishTimer = 1.0;
       // l'issue est connue : on la règle tout de suite (avant même l'écran
       // de résultats), pour qu'un rechargement ne puisse rien changer
@@ -794,6 +828,30 @@ export class GameScreen {
           audio.play("alarm");
           this.onBanner?.("🔥 RUÉE FINALE", "L'OR VAUT DOUBLE !");
           break;
+        // Patate chaude
+        case "potatoNew":
+          audio.play("alarm", 0.7);
+          if (e.player === me.id) {
+            haptics.pulse(60);
+            this.onBanner?.("🥔 TU AS LA PATATE !", "TOUCHE QUELQU'UN !");
+          } else this.onAnnounce?.("NOUVELLE PATATE !", `🥔 ${m.players[e.player].name}`, "red");
+          this.onHud?.();
+          break;
+        case "potatoPass":
+          audio.play("whoosh", e.from === me.id || e.to === me.id ? 1 : 0.4);
+          if (e.to === me.id) {
+            haptics.pulse(60);
+            this.onAnnounce?.("TU AS LA PATATE !", "🥔 Touche quelqu'un, vite !", "red");
+          } else if (e.from === me.id) {
+            haptics.pulse(25);
+            this.onAnnounce?.("REFILÉE !", `🥔 ${m.players[e.to].name}`, "gold");
+          }
+          this.onHud?.();
+          break;
+        case "potatoBoom":
+          audio.play("boomBig", 1);
+          if (e.player === me.id) haptics.death();
+          break;
         case "hillPoints":
           if (e.player === me.id) audio.play("unlock", 0.6);
           break;
@@ -915,7 +973,10 @@ export class GameScreen {
             active: m.chaos.active.filter((r) => r.def.duration > 0.5).map((r) => ({ id: r.def.id, emoji: r.def.emoji, label: r.def.label, left: Math.ceil(r.timer) })),
           }
         : null,
-      players: m.players.map((p) => ({ id: p.id, color: lookOf(p.characterId, p.skinId).palette.main, alive: p.alive, me: p.id === me.id, name: p.name, characterId: p.characterId, skinId: p.skinId, kills: p.stats.kills, boss: m.adv?.bossId === p.id })),
+      teams: !!m.teams,
+      /** Patate chaude : qui la tient, secondes restantes */
+      potato: m.potato ? { holder: m.potato.holder, left: Math.ceil(m.potato.fuse), mine: m.potato.holder === me.id } : null,
+      players: (m.teams ? [...m.players].sort((a, b) => m.teamOf(a.id) - m.teamOf(b.id) || a.id - b.id) : m.players).map((p) => ({ id: p.id, color: m.teams ? TEAM_COLORS[m.teamOf(p.id)] : lookOf(p.characterId, p.skinId).palette.main, alive: p.alive, me: p.id === me.id, name: p.name, characterId: p.characterId, skinId: p.skinId, kills: p.stats.kills, boss: m.adv?.bossId === p.id })),
       /** Aventure : objectif, avancement, cœurs du boss */
       adv: m.adv
         ? {

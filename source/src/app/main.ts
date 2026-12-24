@@ -1,17 +1,21 @@
-import { LANGS, getLang, setLang, type Lang } from "../i18n/i18n"; // en premier : traduit la page et les canvas dès le départ
+import { LANGS, getLang, setLang, t, type Lang } from "../i18n/i18n"; // en premier : traduit la page et les canvas dès le départ
 import { getItem } from "../meta/catalog";
 import { AdventUI } from "./advent-ui";
 import { adventInfo } from "../meta/advent";
 import { drawCharacter, lookOf } from "../render/bodies";
 import { AdventureScreen } from "./adventure-screen";
 import { advClaimable, advMatchConfig, currentLevel, advStars as advStarsOf, GOAL_ICON, goalText, type AdvLevel } from "../meta/adventure";
+import { ChallengeScreen, TowerScreen, isChallengeLevel, isTowerLevel } from "./solo-screens";
+import { challengeConfig, challengeScore } from "../meta/challenge";
+import { recordTower, towerFloor } from "../meta/tower";
+import { getPet } from "../core/pets";
 import { announceBombers, listenPurchases } from "./bank";
 import { AccountUI } from "./account-ui";
 import "../platform/polyfills";
 import { audio } from "../audio/audio";
 import { CHARACTERS, getCharacter, getSkin } from "../core/characters";
 import { EMOTE_SLOTS, getEmote } from "../core/cosmetics";
-import { MODES } from "../core/modes";
+import { MODES, isTeamModeId } from "../core/modes";
 import type { Difficulty } from "../core/types";
 import { MAPS, RANDOM_MAP, mapAllows } from "../maps";
 import { activeEvents } from "../meta/economy";
@@ -71,9 +75,9 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 
 /** écrans interdits tant qu'une mise à jour obligatoire n'est pas faite */
 const BLOCKED_BY_UPDATE: ScreenId[] = ["setup", "game", "pause", "private", "lobby", "invite"];
-const MODE_ICONS: Record<string, string> = { classic: "🎮", chaos: "💀", koth: "👑", gold: "💰" };
-const SCREENS: ScreenId[] = ["home", "setup", "settings", "pause", "results", "private", "lobby", "boot", "welcome", "invite", "shop", "collection", "missions", "pass", "profile", "rank", "chests", "tutorial", "world", "adventure"];
-const MENU_SCREENS: ScreenId[] = ["setup", "settings", "private", "lobby", "welcome", "invite", "shop", "collection", "missions", "pass", "profile", "rank", "chests", "tutorial", "world", "adventure"];
+const MODE_ICONS: Record<string, string> = { classic: "🎮", chaos: "💀", koth: "👑", gold: "💰", team: "🤝", potato: "🥔" };
+const SCREENS: ScreenId[] = ["home", "setup", "settings", "pause", "results", "private", "lobby", "boot", "welcome", "invite", "shop", "collection", "missions", "pass", "profile", "rank", "chests", "tutorial", "world", "adventure", "tower", "challenge"];
+const MENU_SCREENS: ScreenId[] = ["setup", "settings", "private", "lobby", "welcome", "invite", "shop", "collection", "missions", "pass", "profile", "rank", "chests", "tutorial", "world", "adventure", "tower", "challenge"];
 
 class App implements AppCtx {
   private save = new SaveSystem();
@@ -146,6 +150,7 @@ class App implements AppCtx {
     this.rankScr = new RankScreen(this);
     this.world = new WorldRank(() => this._profile, () => this.persist());
     this.worldScr = new WorldScreen(this, this.world, () => this.renderBadges());
+    this.chalScr = new ChallengeScreen(this, this.world, (l) => this.startAdventure(l), () => this.renderBadges());
     setTimeout(() => void this.world.flush(), 4000);
     this.world.onResult = (r) => {
       if (r.ok && r.delta !== undefined) {
@@ -330,6 +335,8 @@ class App implements AppCtx {
     if (id === "missions") this.missionsScr.render();
     if (id === "pass") this.passScr.render();
     if (id === "adventure" && prev !== "adventure") this.advScr.render();
+    if (id === "tower") this.towerScr.render();
+    if (id === "challenge") this.chalScr.render();
     if (id === "profile") this.profileScr.render();
     if (id === "rank") this.rankScr.render();
     if (id === "world") this.worldScr.render();
@@ -477,7 +484,15 @@ class App implements AppCtx {
     });
     $("btnRestart").addEventListener("click", () => {
       this.click();
-      if (this.game.adventure && this.advRun) return this.startAdventure(this.advRun);
+      if (this.game.adventure && this.advRun) {
+        // la Tour : recommencer un étage en cours = le rater (on repart du palier)
+        if (isTowerLevel(this.advRun)) {
+          if (!this.game.session?.match.adv?.done) recordTower(this._profile, this.advRun.n, false);
+          this.persist();
+          return this.startAdventure(towerFloor(this._profile.tower.floor));
+        }
+        return this.startAdventure(this.advRun);
+      }
       // recommencer une partie en cours = l'abandonner (pas d'esquive d'une défaite)
       this.abandonLive();
       if (this.game.training) {
@@ -491,11 +506,17 @@ class App implements AppCtx {
     $("btnQuit").addEventListener("click", () => {
       this.click();
       if (this.game.adventure) {
+        const l = this.advRun;
         this.advRun = null;
+        // la Tour : quitter un étage en cours = le rater
+        if (l && isTowerLevel(l) && !this.game.session?.match.adv?.done) {
+          recordTower(this._profile, l.n, false);
+          this.persist();
+        }
         this.game.setPaused(false);
         this.game.startDemo();
         this.history = [];
-        return this.go("adventure");
+        return this.go(l ? this.soloScreen(l) : "adventure");
       }
       this.abandonLive();
       if (this.game.online) {
@@ -710,7 +731,7 @@ class App implements AppCtx {
     const c = getCharacter(p.characterId);
     const skin = getSkin(c.id, this.equippedSkin(c.id));
     drawPortrait($<HTMLCanvasElement>("homeAvatar"), p.characterId, skin.id, 1, 0, p.equipped.accessory);
-    this.homeStage.set({ characterId: c.id, skinId: skin.id, accessoryId: p.equipped.accessory, trailId: p.equipped.trail }, skin.free ? null : skin.rarity);
+    this.homeStage.set({ characterId: c.id, skinId: skin.id, accessoryId: p.equipped.accessory, trailId: p.equipped.trail, petId: p.equipped.pet }, skin.free ? null : skin.rarity);
     this.homeStage.idleEmotes = p.equipped.emotes;
     // mode de jeu : une seule carte (Compétition ou partie libre)
     const modeId = MODES.some((m) => m.id === p.lastSetup.modeId && !m.hidden) ? p.lastSetup.modeId : "classic";
@@ -749,9 +770,9 @@ class App implements AppCtx {
     const modeId = MODES.some((m) => m.id === p.lastSetup.modeId && !m.hidden) ? p.lastSetup.modeId : "classic";
     const map = MAPS.find((m) => m.id === p.lastSetup.mapId && mapAllows(m, modeId))?.name ?? "Carte au hasard";
     const sid = (p.lastSetup.difficulty as StakeId) in STAKES ? (p.lastSetup.difficulty as StakeId) : "normal";
-    const tbl = stakeTable(sid, modeId === "koth" ? 4 : p.lastSetup.botCount + 1);
+    const tbl = stakeTable(sid, isTeamModeId(modeId) ? 4 : p.lastSetup.botCount + 1);
     const bots = p.lastSetup.botCount;
-    const who = modeId === "koth" ? "2 contre 2" : `${bots} bot${bots > 1 ? "s" : ""}`;
+    const who = isTeamModeId(modeId) ? "2 contre 2" : `${bots} bot${bots > 1 ? "s" : ""}`;
     const mapLbl = modeId === "classic" ? "🎲 carte surprise" : map;
     return `${allEv ? `<span class="ps-ev" title="${esc(allEv.name)}">${allEv.icon} ×${String(allEv.coinMultiplier).replace(".", ",")}</span> ` : ""}${STAKES[sid].label} · ${who} · ${mapLbl} <span class="ps-win">🥇 ${signed(tbl[0].amount)}</span> <span class="ps-loss">💀 ${signed(tbl[tbl.length - 1].amount)}</span>`;
   }
@@ -770,6 +791,8 @@ class App implements AppCtx {
       { id: "chaos", desc: "Malus surprises, explosions max" },
       { id: "koth", desc: "2 contre 2 · tiens la zone" },
       { id: "gold", desc: "Ramasse le plus d'or" },
+      { id: "team", desc: "2 contre 2 · dernière équipe debout" },
+      { id: "potato", desc: "Refile-la avant qu'elle explose" },
     ];
     this.modal.open(
       (sheet, close) => {
@@ -783,14 +806,14 @@ class App implements AppCtx {
             </button>
             <div class="mp-free">
               <small class="mp-label">PARTIE LIBRE · sans trophées</small>
-              ${free
+              <div class="mp-list">${free
                 .map((f) => {
                   const m = MODES.find((x) => x.id === f.id)!;
                   const on = !comp && cur === f.id;
                   const tag = f.id === "chaos" && chaosEv ? `<em class="ev-tag">×${String(chaosEv.coinMultiplier).replace(".", ",")} 🪙</em>` : "";
                   return `<button class="mp-mode${on ? " sel" : ""}" data-pick="${f.id}" data-mode="${f.id}"><span class="mp-ico">${MODE_ICONS[f.id]}</span><span class="mp-txt"><b>${esc(m.name.toUpperCase())}</b><small>${f.desc}</small></span>${on ? '<span class="mp-on">✔</span>' : ""}${tag}</button>`;
                 })
-                .join("")}
+                .join("")}</div>
               <button class="mp-opts" data-pick="opts"><span>⚙️ Options :</span> <b>${this.freeSetupLabel()}</b></button>
             </div>
           </div>`;
@@ -828,6 +851,7 @@ class App implements AppCtx {
     const groups: { title: string; tabs: [ScreenId, string, string][] }[] = [
       { title: "Boutique", tabs: [["shop", "⭐", "Offres"], ["chests", "🎁", "Coffres"], ["collection", "🎒", "Collection"]] },
       { title: "Classement", tabs: [["rank", "🏅", "Ma ligue"], ["world", "🌍", "Mondial"]] },
+      { title: "Aventure", tabs: [["adventure", "🗺️", "Mondes"], ["tower", "🗼", "Tour"], ["challenge", "🏆", "Défi"]] },
       { title: "Pass", tabs: [["pass", "⭐", "Saison"], ["missions", "📋", "Missions"]] },
     ];
     for (const g of groups)
@@ -1052,7 +1076,7 @@ class App implements AppCtx {
       });
     mark("segBots", String(st.botCount));
     // Domination = 2 contre 2 (toujours 3 bots) : pas de choix du nombre d'adversaires
-    const koth = st.modeId === "koth";
+    const koth = isTeamModeId(st.modeId);
     $("segBots").hidden = koth;
     $("teamInfo").hidden = !koth;
     const nPlayers = koth ? 4 : st.botCount + 1;
@@ -1164,6 +1188,7 @@ class App implements AppCtx {
       accessoryId: p.equipped.accessory ?? undefined,
       trailId: p.equipped.trail,
       boomId: p.equipped.boom,
+      petId: p.equipped.pet ?? undefined,
       playerName: "Toi",
     });
     this.history = [];
@@ -1207,6 +1232,7 @@ class App implements AppCtx {
         accessoryId: p.equipped.accessory ?? undefined,
         trailId: p.equipped.trail,
         boomId: p.equipped.boom,
+        petId: p.equipped.pet ?? undefined,
         playerName: "Toi",
         seed: t?.seed,
       });
@@ -1287,6 +1313,7 @@ class App implements AppCtx {
       accessoryId: p.equipped.accessory ?? undefined,
       trailId: p.equipped.trail,
       boomId: p.equipped.boom,
+      petId: p.equipped.pet ?? undefined,
       isBot: false,
     });
     this.coach.reset();
@@ -1409,6 +1436,7 @@ class App implements AppCtx {
     accessoryId: this._profile.equipped.accessory ?? undefined,
     trailId: this._profile.equipped.trail,
     boomId: this._profile.equipped.boom,
+    petId: this._profile.equipped.pet ?? undefined,
   }));
   private notifAsked = false;
 
@@ -1567,7 +1595,7 @@ class App implements AppCtx {
       grid.appendChild(b);
     }
     const st = this.identStages[id];
-    st.set({ characterId: this.identChar, skinId: this.equippedSkin(this.identChar), accessoryId: p.equipped.accessory, trailId: p.equipped.trail });
+    st.set({ characterId: this.identChar, skinId: this.equippedSkin(this.identChar), accessoryId: p.equipped.accessory, trailId: p.equipped.trail, petId: p.equipped.pet });
     st.idleEmotes = ["emo-hello"];
     if (id === "invite") this.renderInvite();
   }
@@ -1858,6 +1886,12 @@ class App implements AppCtx {
   private passScr = new PassScreen(this, () => this.renderBadges());
   private adventUI = new AdventUI(this, () => this.renderBadges());
   private advScr = new AdventureScreen(this, (l) => this.startAdventure(l), () => this.renderBadges());
+  private towerScr = new TowerScreen(this, (l) => this.startAdventure(l), () => this.renderBadges());
+  private chalScr!: ChallengeScreen;
+  /** écran d'où vient un niveau (carte de l'Aventure, Tour, Défi) */
+  private soloScreen(l: AdvLevel): ScreenId {
+    return isTowerLevel(l) ? "tower" : isChallengeLevel(l) ? "challenge" : "adventure";
+  }
   /** niveau d'Aventure en cours */
   private advRun: AdvLevel | null = null;
 
@@ -1867,13 +1901,10 @@ class App implements AppCtx {
     this.advRun = l;
     this.worldTicket = null;
     this.game.setPaused(false);
-    this.game.startAdventure(
-      advMatchConfig(
-        l,
-        { name: "Toi", characterId: p.characterId, skinId: this.equippedSkin(p.characterId), accessoryId: p.equipped.accessory ?? undefined, trailId: p.equipped.trail, boomId: p.equipped.boom, isBot: false },
-        (Math.random() * 1e9) | 0,
-      ),
-    );
+    const me = { name: "Toi", characterId: p.characterId, skinId: this.equippedSkin(p.characterId), accessoryId: p.equipped.accessory ?? undefined, trailId: p.equipped.trail, boomId: p.equipped.boom, petId: p.equipped.pet ?? undefined, isBot: false };
+    // Défi : la même partie pour tous (graine de la semaine), enregistrée pour le classement
+    if (isChallengeLevel(l)) this.game.startAdventure(challengeConfig(l.id.slice(2), me), true);
+    else this.game.startAdventure(advMatchConfig(l, me, (Math.random() * 1e9) | 0));
     this.history = [];
     this.go("game");
     this.toast(`${GOAL_ICON[l.goal]} ${goalText(l)} !`, "good");
@@ -1885,11 +1916,17 @@ class App implements AppCtx {
     const m = this.game.session?.match;
     if (!l || !m?.adv) return this.toMenu();
     const a = m.adv;
+    const score = challengeScore(m);
+    const log = this.game.recordedLog();
+    const characterId = m.players[0].characterId;
     this.advRun = null;
     this.game.setPaused(false);
     this.game.startDemo();
     this.history = [];
-    this.go("adventure");
+    this.go(this.soloScreen(l));
+    const res = { won: a.won, stars: a.stars(), time: a.doneAt, why: a.why };
+    if (isTowerLevel(l)) return this.towerScr.finish(l, res);
+    if (isChallengeLevel(l)) return this.chalScr.finish(l, res, score, log, characterId);
     this.advScr.finish(l, { won: a.won, stars: a.stars(), time: a.doneAt, why: a.why }, {
       map: () => this.advScr.render(false),
       retry: () => this.startAdventure(l),
@@ -2068,8 +2105,8 @@ class App implements AppCtx {
     const cs = this.currentStake();
     const loss = maxLoss(cs.stake, cs.players ?? 4);
     if (this.game.adventure) {
-      $("btnRestart").querySelector("span")!.textContent = "Recommencer le niveau";
-      $("btnQuit").querySelector("span")!.textContent = "Retour à la carte";
+      $("btnRestart").querySelector("span")!.textContent = this.advRun && isTowerLevel(this.advRun) ? "Recommencer (étage raté)" : "Recommencer le niveau";
+      $("btnQuit").querySelector("span")!.textContent = this.advRun && isTowerLevel(this.advRun) ? "Quitter (étage raté)" : "Retour à la carte";
       return;
     }
     $("btnRestart").querySelector("span")!.textContent = this.game.training ? "Recommencer l'entraînement" : live ? `Recommencer (−${fmt(loss)} 🪙)` : "Recommencer";
@@ -2199,11 +2236,12 @@ class App implements AppCtx {
     const showBoard = !h.hill && !h.gold && !h.adv && h.players.length > 1;
     board.hidden = !showBoard;
     if (showBoard) {
-      const bsig = h.players.map((p) => `${p.alive ? 1 : 0}${p.kills}`).join();
+      const pot = h.potato;
+      const bsig = h.players.map((p) => `${p.alive ? 1 : 0}${p.kills}`).join() + (pot ? `|${pot.holder}|${pot.left}` : "");
       if (board.dataset.sig !== bsig) {
         board.dataset.sig = bsig;
         board.innerHTML = h.players
-          .map((p) => `<span class="pb-row${p.me ? " me" : ""}${p.alive ? "" : " out"}" style="--c:${p.color}"><img src="${this.headURL(p.characterId, p.skinId)}" alt=""><b>${p.me ? "Toi" : esc(p.name)}</b><em>${p.alive ? (p.kills ? `💥${p.kills}` : "") : "💀"}</em></span>`)
+          .map((p) => `<span class="pb-row${h.teams ? " team" : ""}${p.me ? " me" : ""}${pot?.holder === p.id ? " hot" : ""}${p.alive ? "" : " out"}" style="--c:${p.color}"><img src="${this.headURL(p.characterId, p.skinId)}" alt=""><b>${p.me ? "Toi" : esc(p.name)}</b><em>${pot?.holder === p.id ? `🥔${pot.left}` : p.alive ? (p.kills ? `💥${p.kills}` : "") : "💀"}</em></span>`)
           .join("");
       }
     }
@@ -2254,7 +2292,9 @@ class App implements AppCtx {
       const [s2, s3] = ad.stars;
       const label = { crates: "🧱 Caisses", gold: "💰 Or", survive: "⏱️ Tenir", boss: "👹 Coups", win: "💥 Éliminés" }[ad.goal];
       let hint = "";
-      if (ad.goal === "survive") hint = ad.kills >= s3 ? "⭐⭐⭐ assurées" : `💥 ${ad.kills} / ${ad.kills >= s2 ? s3 : s2} élim. → ${"⭐".repeat(ad.kills >= s2 ? 3 : 2)}`;
+      // Tour et Défi : pas d'étoiles
+      if (s2 >= 999) hint = "";
+      else if (ad.goal === "survive") hint = ad.kills >= s3 ? "⭐⭐⭐ assurées" : `💥 ${ad.kills} / ${ad.kills >= s2 ? s3 : s2} élim. → ${"⭐".repeat(ad.kills >= s2 ? 3 : 2)}`;
       else if (ad.time < s3) hint = `⭐⭐⭐ avant ${Math.floor(s3 / 60)}:${String(s3 % 60).padStart(2, "0")}`;
       else if (ad.time < s2) hint = `⭐⭐ avant ${Math.floor(s2 / 60)}:${String(s2 % 60).padStart(2, "0")}`;
       const boss = ad.bossMax ? `<span class="ah-boss"><em>${ad.bossName}</em>${"❤️".repeat(ad.bossHp)}${"🤍".repeat(Math.max(0, ad.bossMax - ad.bossHp))}</span>` : "";
@@ -2344,13 +2384,17 @@ class App implements AppCtx {
       items.push({ ic: "🎄", t: "Calendrier de l'Avent", s: av.claimable.length ? `🎁 ${av.claimable.length} cadeau${av.claimable.length > 1 ? "x" : ""} à ouvrir !` : av.open ? "Reviens demain !" : `Ouverture dans ${av.startsIn} j`, tone: "red", go: () => this.adventUI.open() });
     const cl = currentLevel(p);
     items.push({ ic: "🗺️", t: "Mode Aventure", s: advStarsOf(p) >= 120 ? "120 ⭐ : bravo !" : cl.goal === "boss" ? `Boss : ${cl.boss!.name}` : `Niveau ${cl.id} · ⭐ ${advStarsOf(p)}/120`, tone: "orange", go: () => this.go("adventure") });
+    items.push({ ic: "🏆", t: "Défi de la semaine", s: p.chal.best && p.chal.week === this.chalScr.week() ? `Ton score : ${fmt(p.chal.best)}` : "La même partie pour tous !", tone: "red", go: () => this.go("challenge") });
+    items.push({ ic: "🗼", t: "Tour infinie", s: `Étage ${p.tower.floor}`, tone: "purple", go: () => this.go("tower") });
+    items.push({ ic: "🐾", t: "Compagnons", s: "Adopte ton petit animal !", tone: "pink", go: () => this.openShop(undefined, "pet") });
     const f = featured();
     const it = getItem(f.dealId);
     const fp = priceOf(f.dealId);
     if (it && fp.deal) items.push({ ic: "🔥", t: `Offre du jour −${Math.round((1 - fp.price / fp.full) * 100)} %`, s: it.name, tone: "pink", go: () => this.go("shop") });
     const np = passToClaim(p);
     items.push({ ic: "⭐", t: "Pass de saison", s: np ? `🎁 ${np} récompense${np > 1 ? "s" : ""} à prendre` : `Palier ${passTier(p)} / 100`, tone: "purple", go: () => this.go("pass") });
-    items.push({ ic: "💰", t: "Ruée vers l'or", s: "5 cartes à piller !", tone: "gold", go: () => this.go("setup") });
+    items.push({ ic: "🥔", t: "Nouveau : Patate chaude", s: "Refile-la avant qu'elle explose !", tone: "gold", go: () => this.openModePicker() });
+    items.push({ ic: "🤝", t: "Nouveau : Équipes", s: "2 contre 2, dernière équipe debout", tone: "blue", go: () => this.openModePicker() });
     const rp = rankProgress(p.rank.points);
     items.push({ ic: rp.rank.icon, t: "Compétition", s: `${rp.step.name} · ${fmt(p.rank.points)} 🏆`, tone: "blue", go: () => this.go("rank") });
     this.news = items;
@@ -2441,7 +2485,7 @@ class App implements AppCtx {
     const KICK = { gold: "VICTOIRE !", silver: "BIEN JOUÉ !", bronze: "PRESQUE…", ko: "AÏE… DERNIER", draw: "ÉGALITÉ !" } as const;
     $("resKicker").textContent = KICK[tier];
     const title = $("resTitle");
-    title.innerHTML = r.draw ? `<small>Personne ne gagne</small><span class="rt-place">${medal} ${ord} ex aequo</span>` : `<small>Tu termines</small><span class="rt-place">${medal} ${ord} !</span>`;
+    title.innerHTML = r.draw ? `<small>Personne ne gagne</small><span class="rt-place">${medal} ${ord} ex aequo</span>` : `<small>Tu termines</small><span class="rt-place">${medal} ${t(`${ord} !`)}</span>`;
     title.className = `res-title t-${tier}`;
     // « 1er ex aequo », « 1.º empatados »… : le titre rapetisse s'il dépasse de sa colonne
     requestAnimationFrame(() => {
@@ -2456,7 +2500,7 @@ class App implements AppCtx {
     hero.className = `res-hero-col t-${tier}`;
     void hero.offsetWidth;
     hero.classList.add("go");
-    this.resStage.set({ characterId: r.characterId, skinId: r.skinId, accessoryId: p.equipped.accessory, trailId: p.equipped.trail }, null);
+    this.resStage.set({ characterId: r.characterId, skinId: r.skinId, accessoryId: p.equipped.accessory, trailId: p.equipped.trail, petId: p.equipped.pet }, null);
     this.resStage.setMode(tier === "gold" ? "win" : tier === "silver" ? "happy" : tier === "bronze" ? "sad" : tier === "ko" ? "ko" : "idle");
     this.resStage.showEmote(tier === "gold" ? (p.equipped.emotes.includes("emo-party") ? "emo-party" : "emo-gg") : tier === "ko" ? "emo-cry" : null);
     // classement : affiché tout de suite, complété en direct si la partie continue
@@ -2472,7 +2516,7 @@ class App implements AppCtx {
       if (rows.every((x) => x.decided)) window.clearInterval(this.rankTimer);
     }, 200);
     const mmss = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
-    $("resFacts").innerHTML = [`💣 <b>${r.bombsPlaced}</b> bombes`, `💥 <b>${r.kills}</b> élim.`, `🧱 <b>${r.blocksDestroyed}</b> blocs`, `⏱️ <b>${mmss(r.survivalTime)}</b>`, ...(summary?.pass.stars ? [`⭐ <b>+${summary.pass.stars}</b> Pass`] : [])].map((t) => `<span>${t}</span>`).join("");
+    $("resFacts").innerHTML = [`💣 <b>${r.bombsPlaced}</b> bombes`, `💥 <b>${r.kills}</b> élim.`, `🧱 <b>${r.blocksDestroyed}</b> blocs`, `⏱️ <b>${mmss(r.survivalTime)}</b>`, ...(summary?.pass.stars ? [`⭐ <b>+${summary.pass.stars}</b> Pass`] : []), ...(summary?.pet ? [`🐾 <b>+${summary.pet.xp}</b> XP`] : [])].map((t) => `<span>${t}</span>`).join("");
     this.animateStake(tx, tier);
     this.renderDouble(tx);
     // célébration selon la place
@@ -2492,7 +2536,9 @@ class App implements AppCtx {
         audio.play("thud");
       }
     }, 350);
+    const petUp = summary?.pet && summary.pet.after > summary.pet.before ? summary.pet : null;
     const notes = [
+      ...(petUp ? [`🐾 ${getPet(petUp.id)!.name} passe niveau ${petUp.after} : son bonus augmente !`] : []),
       ...(summary && summary.pass.after > summary.pass.before ? [`⭐ Pass : palier ${summary.pass.after} atteint ! Va récupérer ta récompense`] : []),
       ...(summary?.missionsDone ?? []).map((d) => `🎯 Mission du jour terminée : ${d.label.replace("{n}", String(d.goal))}`),
       ...(summary?.weeklyDone ?? []).map((d) => `📆 Mission de la semaine terminée : ${d.label.replace("{n}", String(d.goal))}`),

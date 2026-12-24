@@ -10,6 +10,7 @@ import { defaultProfile as baseProfile } from "../src/meta/profile";
 const defaultProfile = () => {
   const p = baseProfile();
   p.levelRewardsUpTo = 1e9;
+  p.equipped.pet = null; // les bonus du compagnon sont testés dans tower.test.ts
   return p;
 };
 import { applyMatch } from "../src/meta/progression";

@@ -17,7 +17,7 @@ export interface AdvLevel {
   world: number;
   n: number;
   goal: AdvGoal;
-  modeId: "classic" | "chaos" | "gold";
+  modeId: "classic" | "chaos" | "gold" | "potato";
   mapId: string;
   bots: Difficulty[];
   rules: AdventureRules;
@@ -240,6 +240,7 @@ export function goalText(l: AdvLevel): string {
     case "boss":
       return `Bats ${l.boss!.name}`;
     default:
+      if (l.modeId === "potato") return "Sois le dernier à la Patate chaude";
       return n === 1 ? "Élimine ton adversaire" : `Élimine tes ${n} adversaires`;
   }
 }

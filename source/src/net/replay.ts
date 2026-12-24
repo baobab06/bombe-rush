@@ -11,8 +11,8 @@
  */
 import { BotBrain } from "../ai/bot";
 import { CHARACTERS } from "../core/characters";
-import { Match } from "../core/match";
-import { MODES } from "../core/modes";
+import { Match, type MatchConfig } from "../core/match";
+import { MODES, isTeamModeId } from "../core/modes";
 import { DT } from "../core/rules";
 import type { Difficulty, InputCmd, PlayerSlot } from "../core/types";
 import { MAPS, getMap, mapAllows } from "../maps";
@@ -57,7 +57,7 @@ export interface RankedSpec {
   players: { characterId: string; isBot: boolean; difficulty?: Difficulty }[];
 }
 
-export const RANKED_MODES = ["classic", "chaos", "koth", "gold"];
+export const RANKED_MODES = ["classic", "chaos", "koth", "gold", "team", "potato"];
 export const DIFFICULTIES: Difficulty[] = ["easy", "normal", "hard", "expert"];
 /** au-delà, la partie est refusée (aucune partie normale ne dure si longtemps) */
 export const MAX_TICKS = 60 * 60 * 8;
@@ -71,7 +71,7 @@ export function checkSpec(s: RankedSpec, expect?: { modeId: string; bots: Diffic
   if (!map || !mapAllows(map, s.modeId)) return "carte";
   const ps = s.players;
   if (!Array.isArray(ps) || ps.length < 2 || ps.length > 4) return "joueurs";
-  if (s.modeId === "koth" && ps.length !== 4) return "joueurs";
+  if (isTeamModeId(s.modeId) && ps.length !== 4) return "joueurs";
   const ids = new Set<string>();
   for (let i = 0; i < ps.length; i++) {
     const p = ps[i];
@@ -125,11 +125,13 @@ export class Replay {
   error: string | null = null;
 
   constructor(
-    spec: RankedSpec,
+    /** partie classée, ou partie complète déjà décrite (Défi de la semaine) */
+    spec: RankedSpec | MatchConfig,
     private log: number[],
   ) {
-    const players = specSlots(spec);
-    this.match = new Match({ seed: spec.seed, map: getMap(spec.mapId), modeId: spec.modeId, players });
+    const cfg: MatchConfig = "map" in spec ? spec : { seed: spec.seed, map: getMap(spec.mapId), modeId: spec.modeId, players: specSlots(spec) };
+    const players = cfg.players;
+    this.match = new Match(cfg);
     players.forEach((p, i) => {
       if (p.isBot) this.bots.push(new BotBrain(i, p.difficulty ?? "normal", spec.seed + i));
     });
@@ -175,7 +177,7 @@ export class Replay {
     const m = this.match;
     const me = m.players[0];
     // même condition que le jeu pour afficher le résultat
-    const complete = (!me.alive && !m.respawns) || m.phase === "over";
+    const complete = (!me.alive && !m.waitsForEnd) || m.phase === "over";
     return { complete, ticks: this.ticks, ...outcomeOf(m, 0) };
   }
 }

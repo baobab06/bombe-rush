@@ -16,5 +16,10 @@
  "partie trop longue",
  "{0} ex aequo",
  "ex aequo",
- "👑 {0} À {1}"
+ "👑 {0} À {1}",
+ "1er !",
+ "2e !",
+ "3e !",
+ "4e !",
+ "· 4e"
 ]
