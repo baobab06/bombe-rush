@@ -1773,6 +1773,7 @@ var POTATO_RULES = {
   speed: 1.15,
   reach: 0.8,
   noBack: 1.5,
+  minHold: 0.6,
   stun: 0.9,
   openUp: 0.6
 };
@@ -1877,6 +1878,8 @@ class PotatoState {
       return;
     }
     if (h.stunTime > 0)
+      return;
+    if (this.from >= 0 && this.noBack > POTATO_RULES.noBack - POTATO_RULES.minHold)
       return;
     let best = -1;
     let bd = POTATO_RULES.reach;
