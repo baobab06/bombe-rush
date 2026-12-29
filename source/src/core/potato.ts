@@ -30,6 +30,8 @@ export const POTATO_RULES = {
   reach: 0.8,
   /** on ne peut pas la rendre tout de suite à celui qui vient de la donner (s) */
   noBack: 1.5,
+  /** celui qui la reçoit la garde au moins ce temps (s) : à trois collés, elle tournait à chaque image */
+  minHold: 0.6,
   /** étourdissement par une bombe (s) */
   stun: 0.9,
   /** part des caisses retirées au départ */
@@ -135,6 +137,7 @@ export class PotatoState {
       return;
     }
     if (h.stunTime > 0) return;
+    if (this.from >= 0 && this.noBack > POTATO_RULES.noBack - POTATO_RULES.minHold) return;
     // contact : le plus proche reçoit la patate
     let best = -1;
     let bd: number = POTATO_RULES.reach;
