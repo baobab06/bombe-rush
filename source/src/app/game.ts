@@ -36,6 +36,8 @@ export interface GameSetup {
   trailId?: string;
   boomId?: string;
   petId?: string;
+  /** garder la carte demandée, même en Classique */
+  fixedMap?: boolean;
   playerName: string;
   /** mode Compétition : trophées en jeu, niveau de chaque adversaire imposé */
   comp?: boolean;
@@ -250,7 +252,7 @@ export class GameScreen {
       })),
     ];
     // Classique : la carte est toujours tirée au hasard (surprise)
-    this.begin(players, pickMap(setup.modeId === "classic" ? RANDOM_MAP : setup.mapId, Math.random, setup.modeId).id, setup.modeId, 0, setup.seed ?? (Math.random() * 1e9) | 0);
+    this.begin(players, pickMap(setup.modeId === "classic" && !setup.fixedMap ? RANDOM_MAP : setup.mapId, Math.random, setup.modeId).id, setup.modeId, 0, setup.seed ?? (Math.random() * 1e9) | 0);
     this.setup = { ...setup, seed: undefined };
     if (setup.seed !== undefined && this.session instanceof LocalSession) this.session.recorder = new InputRecorder();
   }
@@ -834,7 +836,7 @@ export class GameScreen {
           if (e.player === me.id) {
             haptics.pulse(60);
             this.onBanner?.("🥔 TU AS LA PATATE !", "TOUCHE QUELQU'UN !");
-          } else this.onAnnounce?.("NOUVELLE PATATE !", `🥔 ${m.players[e.player].name}`, "red");
+          } else this.onAnnounce?.("PATATE !", `🥔 ${m.players[e.player].name}`, "red");
           this.onHud?.();
           break;
         case "potatoPass":

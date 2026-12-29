@@ -5,10 +5,13 @@ import { adventInfo } from "../meta/advent";
 import { drawCharacter, lookOf } from "../render/bodies";
 import { AdventureScreen } from "./adventure-screen";
 import { advClaimable, advMatchConfig, currentLevel, advStars as advStarsOf, GOAL_ICON, goalText, type AdvLevel } from "../meta/adventure";
-import { ChallengeScreen, TowerScreen, isChallengeLevel, isTowerLevel } from "./solo-screens";
+import { resultSheet, ChallengeScreen, TowerScreen, isChallengeLevel, isTowerLevel } from "./solo-screens";
 import { challengeConfig, challengeScore } from "../meta/challenge";
 import { recordTower, towerFloor } from "../meta/tower";
 import { getPet } from "../core/pets";
+import { FIRST_COINS, FIRST_LEVEL, freshUnlocks, isFirstLevel, isLocked, isNewcomer, UNLOCKS } from "../meta/first-steps";
+import { grantAll } from "../meta/grants";
+import { setTutorial } from "../meta/tutorial-state";
 import { announceBombers, listenPurchases } from "./bank";
 import { AccountUI } from "./account-ui";
 import "../platform/polyfills";
@@ -507,6 +510,7 @@ class App implements AppCtx {
       this.click();
       if (this.game.adventure) {
         const l = this.advRun;
+        if (l && isFirstLevel(l)) return this.endFirstGame(null);
         this.advRun = null;
         // la Tour : quitter un étage en cours = le rater
         if (l && isTowerLevel(l) && !this.game.session?.match.adv?.done) {
@@ -882,6 +886,8 @@ class App implements AppCtx {
 
   private renderBadges() {
     const p = this._profile;
+    // nouveau joueur : l'accueil s'ouvre petit à petit
+    for (const u of UNLOCKS) $("home").classList.toggle(`lk-${u.id}`, isLocked(p, u.id));
     const daily = dailyState(p).available;
     $("btnDaily").classList.toggle("has", daily);
     $("dailyDot").hidden = !daily;
@@ -919,6 +925,15 @@ class App implements AppCtx {
   /** Arrivée sur l'accueil : cadeau de bienvenue, puis récompense du jour. */
   private afterHome() {
     const p = this._profile;
+    if (p.first > 0) {
+      const open = freshUnlocks(p);
+      if (open.length) {
+        this.persist();
+        open.forEach((x, i) => window.setTimeout(() => this.toast(x, "good"), 500 + i * 700));
+      }
+      // les deux premières fois : aucune fenêtre, juste JOUER
+      if (isNewcomer(p) && p.played < 2) return;
+    }
     // pass de saison : changement de saison (récompenses oubliées données d'office)
     if (!this.modal.isOpen && p.pass.season && p.pass.season !== passSeason().id) return this.passScr.checkSeasonEnd();
     // fenêtre « Noter l'appli » de Google (après une victoire, avec parcimonie)
@@ -1176,13 +1191,14 @@ class App implements AppCtx {
   private refChecked = false;
 
   private launching = false;
-  private async launch() {
+  private async launch(fixedMap = false) {
     if (this.launching) return;
     const p = this._profile;
     p.lastSetup = { ...this.setupState };
     this.persist();
     await this.startSolo({
       ...this.setupState,
+      fixedMap,
       characterId: p.characterId,
       skinId: this.equippedSkin(p.characterId),
       accessoryId: p.equipped.accessory ?? undefined,
@@ -1562,8 +1578,99 @@ class App implements AppCtx {
     this.settlePendingAtBoot();
     if (this.inviteCode) return this.go("invite");
     if (this.online.room) return this.go("lobby");
+    // nouveau joueur : on joue d'abord, le pseudo viendra après
+    if (!this._profile.named && !this._profile.first && !this._profile.played && !this.updateUI?.blocking) return this.startAdventure(FIRST_LEVEL);
     if (!this._profile.named) return this.go("welcome");
     this.go("home");
+  }
+
+  /** Fin de la toute première partie (gagnée, perdue ou passée) : pseudo, puis accueil. */
+  private endFirstGame(won: boolean | null) {
+    const p = this._profile;
+    const gift = !p.first && won !== null;
+    p.first = Math.max(1, p.first);
+    setTutorial(p, "skipped");
+    const granted = gift ? grantAll(p, [{ kind: "coins", amount: FIRST_COINS }], [], "Première partie") : [];
+    this.advRun = null;
+    this.persist();
+    this.game.setPaused(false);
+    this.game.startDemo();
+    this.history = [];
+    this.go(p.named ? "home" : "welcome", false);
+    if (won === null) return;
+    const next: [string, string, () => void] = ["btn-yellow", "<span>CONTINUER</span>", () => {}];
+    const retry: [string, string, () => void] = ["btn-ghost", "<span>↻ RÉESSAYER</span>", () => this.startAdventure(FIRST_LEVEL)];
+    resultSheet(this, {
+      won,
+      top: "🥔 PATATE CHAUDE",
+      kick: won ? "TU AS GAGNÉ !" : "PRESQUE !",
+      lines: `<p class="ar-facts">${won ? "Et ce n'est que le début…" : "La prochaine est pour toi !"}</p>`,
+      rewards: granted.map((g) => g.reward),
+      buttons: won ? [next] : [retry, next],
+    });
+    if (won) audio.play("win");
+  }
+
+  /** Premières parties : une seule consigne à la fois, au bon moment. */
+  private updateFirstHint() {
+    const el = $("firstHint");
+    const m = this.game.session?.match;
+    const p = this._profile;
+    const first = !!this.advRun && isFirstLevel(this.advRun);
+    const classic = !first && p.first > 0 && p.played === 0 && !this.game.online && m?.config.modeId === "classic";
+    const me = m?.players[0];
+    let txt = "";
+    if (m && me?.alive && m.phase !== "over") {
+      if (first) {
+        const h = m.potato?.holder ?? -1;
+        txt = h === 0 ? "🥔 Touche quelqu'un, vite !" : h > 0 ? "🏃 Cours ! Ne le laisse pas te toucher" : "👆 Glisse ton pouce à gauche pour courir";
+      } else if (classic) {
+        const mine = [...m.bombs.values()].some((b) => b.ownerId === 0);
+        if (mine) txt = "🏃 Éloigne-toi de la bombe !";
+        else if (me.stats.blocksDestroyed < 2) txt = "💣 Pose une bombe à côté d'une caisse";
+        else if (!me.stats.bonusesPicked) txt = "✨ Ramasse les bonus dans les caisses";
+        else if (!me.stats.kills && m.time < 60) txt = "😈 Piège un adversaire avec tes bombes";
+      }
+    }
+    el.hidden = !txt && !first;
+    $("btnFirstSkip").hidden = !first;
+    if ($("firstHintTxt").dataset.k !== txt) {
+      $("firstHintTxt").dataset.k = txt;
+      $("firstHintTxt").textContent = txt;
+      el.classList.remove("pop");
+      void el.offsetWidth;
+      el.classList.add("pop");
+    }
+  }
+
+  /** Salle à créer puis à partager tout de suite (bouton « Défie un pote »). */
+  private dare: { modeId?: string; mapId?: string } | null = null;
+  /** arrivé par un lien d'invitation : prêt d'office */
+  private viaInvite = false;
+  /** « Défie un pote » : crée une salle avec le même mode et ouvre le partage du lien. */
+  private dareFriend() {
+    const cfg = this.game.session?.match.config;
+    this.dare = { modeId: cfg?.modeId, mapId: cfg?.map.id };
+    if (this.game.online || this.online.room) this.online.leaveRoom();
+    this.ensurePseudo();
+    this.game.setPaused(false);
+    this.game.startDemo();
+    this.history = ["home"];
+    this.go("private", false);
+    this.online.createRoom();
+  }
+
+  private async shareRoom(dare: string | null) {
+    const o = this.online;
+    const r = o.room;
+    if (!r || !o.base) return;
+    const url = inviteUrl(o.base, r.code);
+    const text = dare
+      ? `😈 ${this._profile.name} te défie sur BOMBE RUSH !\n${dare}\nTu joues direct, sans rien installer :\n\n👉 ${url}`
+      : `🎮 Viens jouer avec nous !\nRejoins ma partie privée sur BOMBE RUSH 🔥\n\n👉 ${url}\n\nCode : ${r.code}\n\nÀ toi de jouer 😈`;
+    const res = await shareInvite({ title: "BOMBE RUSH — partie privée", text, url });
+    if (res === "copied") this.toast("Invitation copiée : colle-la dans WhatsApp, Discord…", "hot");
+    if (res === "failed") this.toast("Partage impossible ici : utilise « Copier le lien ».", "bad");
   }
 
   private identChar = "";
@@ -1675,7 +1782,16 @@ class App implements AppCtx {
       if (e.key === "Enter") $("btnWelcome").click();
     });
     $("btnInviteJoin").addEventListener("click", () => {
-      if (!this.inviteCode || !this.saveIdent("inviteName")) return;
+      if (!this.inviteCode) return;
+      // pas de pseudo : on en donne un, il le changera plus tard
+      const nm = $<HTMLInputElement>("inviteName");
+      if (!this._profile.named && cleanName(nm.value).length < 2) {
+        this.ensurePseudo();
+        this._profile.characterId = this.identChar || this._profile.characterId;
+        this.persist();
+        this.online.updateIdentity();
+      } else if (!this.saveIdent("inviteName")) return;
+      this.viaInvite = true;
       this.click();
       this.askNotifications();
       this.online.joinRoom(normalizeCode(this.inviteCode));
@@ -1793,15 +1909,17 @@ class App implements AppCtx {
       });
       maps.appendChild(b);
     }
-    $("btnInvite").addEventListener("click", async () => {
+    $("btnInvite").addEventListener("click", () => {
       this.click();
-      const r = o.room;
-      if (!r || !o.base) return;
-      const url = inviteUrl(o.base, r.code);
-      const text = `🎮 Viens jouer avec nous !\nRejoins ma partie privée sur BOMBE RUSH 🔥\n\n👉 ${url}\n\nCode : ${r.code}\n\nÀ toi de jouer 😈`;
-      const res = await shareInvite({ title: "BOMBE RUSH — partie privée", text, url });
-      if (res === "copied") this.toast("Invitation copiée : colle-la dans WhatsApp, Discord…", "hot");
-      if (res === "failed") this.toast("Partage impossible ici : utilise « Copier le lien ».", "bad");
+      void this.shareRoom(null);
+    });
+    $("btnDare").addEventListener("click", () => {
+      this.click();
+      this.dareFriend();
+    });
+    $("btnFirstSkip").addEventListener("click", () => {
+      this.click();
+      this.endFirstGame(null);
     });
     $("btnCopyCode").addEventListener("click", async () => {
       this.click();
@@ -1831,6 +1949,16 @@ class App implements AppCtx {
       if (r && ["private", "home", "invite", "welcome"].includes(this.screen)) {
         this.inviteCode = null;
         this.go("lobby");
+        // invité par un lien : rien d'autre à toucher, il est prêt
+        if (this.viaInvite && !o.isHost) o.setReady(true);
+        this.viaInvite = false;
+        const d = this.dare;
+        this.dare = null;
+        if (d && o.isHost) {
+          const md = MODES.find((x) => x.id === d.modeId && !x.hidden);
+          o.setSettings({ modeId: md?.id, mapId: d.mapId, fillBots: true });
+          void this.shareRoom(`${md?.emoji ?? "💣"} ${md?.name ?? "Classique"}`);
+        }
       } else if (this.screen === "lobby") {
         if (r) this.renderLobby();
         else this.go("private", false);
@@ -1851,6 +1979,8 @@ class App implements AppCtx {
       if (kind === "joined") void notify.show("Bombe Rush", `🔥 ${name} a rejoint ta partie !`);
     };
     o.onError = (m) => {
+      this.dare = null;
+      this.viaInvite = false;
       this.toast(m, "bad");
       if (this.screen === "invite" && this.inviteCode) this.online.peek(this.inviteCode);
       if (this.screen === "private") this.privateInfo(m, true);
@@ -1907,7 +2037,8 @@ class App implements AppCtx {
     else this.game.startAdventure(advMatchConfig(l, me, (Math.random() * 1e9) | 0));
     this.history = [];
     this.go("game");
-    this.toast(`${GOAL_ICON[l.goal]} ${goalText(l)} !`, "good");
+    this.updateFirstHint();
+    if (!isFirstLevel(l)) this.toast(`${GOAL_ICON[l.goal]} ${goalText(l)} !`, "good");
   }
 
   /** Fin d'un niveau d'Aventure : étoiles, récompenses, retour à la carte. */
@@ -1916,6 +2047,7 @@ class App implements AppCtx {
     const m = this.game.session?.match;
     if (!l || !m?.adv) return this.toMenu();
     const a = m.adv;
+    if (isFirstLevel(l)) return this.endFirstGame(a.won);
     const score = challengeScore(m);
     const log = this.game.recordedLog();
     const characterId = m.players[0].characterId;
@@ -1946,6 +2078,15 @@ class App implements AppCtx {
   private play() {
     if (this.launching || this.quickSearch.open) return;
     const p = this._profile;
+    // toute première partie « normale » : Classique, très facile, sans attente
+    if (p.first > 0 && p.played === 0) {
+      const keep = p.lastSetup;
+      this.setupState = { ...keep, comp: false, modeId: "classic", mapId: "forest", botCount: 2, difficulty: "easy" };
+      void this.launch(true);
+      p.lastSetup = keep;
+      this.persist();
+      return;
+    }
     const comp = !!p.lastSetup.comp;
     const local = () => {
       if (comp) return void this.launchComp();
@@ -2196,6 +2337,7 @@ class App implements AppCtx {
   private updateHud() {
     const h = this.game.hudState();
     if (!h) return;
+    this.updateFirstHint();
     if (this.game.spectating) this.updateSpectate();
     if (this.malusWarn) $("malusTime").textContent = this.malusLeft();
     const timer = $("hudTimer");
@@ -2479,6 +2621,7 @@ class App implements AppCtx {
     const summary = this.lastSummary;
     const tx = this.lastTx;
     this.go("results");
+    $("btnDare").hidden = !this.online.available || this.game.training || (this.game.online && !this.quickGame);
     const tier = this.tierOf(r, tx);
     const ord = placeName(r.place);
     const medal = r.draw ? "🤝" : placeMedal(r.place, r.players);

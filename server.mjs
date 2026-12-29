@@ -1769,6 +1769,7 @@ var POTATO_RULES = {
   firstDelay: 2,
   nextDelay: 2.5,
   fuses: [16, 13, 11],
+  introFuses: [12, 10],
   speed: 1.15,
   reach: 0.8,
   noBack: 1.5,
@@ -1831,6 +1832,11 @@ class PotatoState {
       if (g.tiles[c] === TILE.BLOCK)
         this.clear(c);
   }
+  speedOf(id) {
+    if (this.m.config.adventure?.intro)
+      return id !== 0 ? 0.92 : this.holder === 0 ? 1.4 : 1.15;
+    return this.holder === id ? POTATO_RULES.speed : 1;
+  }
   canGive(id) {
     const p = this.m.players[id];
     return !!p?.alive && id !== this.holder && p.shieldTime <= 0 && !(id === this.from && this.noBack > 0);
@@ -1846,8 +1852,9 @@ class PotatoState {
       const alive = m.players.filter((p) => p.alive);
       if (alive.length < 2)
         return;
-      const f = POTATO_RULES.fuses;
-      this.holder = m.rng.shuffle(alive)[0].id;
+      const intro = !!m.config.adventure?.intro;
+      const f = intro ? POTATO_RULES.introFuses : POTATO_RULES.fuses;
+      this.holder = m.rng.shuffle(intro ? alive.filter((p) => p.id !== 0) : alive)[0].id;
       this.from = -1;
       this.noBack = 0;
       this.fuse = this.total = f[Math.min(this.round, f.length - 1)];
@@ -1887,6 +1894,8 @@ class PotatoState {
     this.from = this.holder;
     this.holder = best;
     this.noBack = POTATO_RULES.noBack;
+    if (best === 0 && m.config.adventure?.intro)
+      this.fuse = Math.max(this.fuse, 6);
     m.events.push({ t: "potatoPass", from: this.from, to: best, x: m.players[best].x, y: m.players[best].y });
   }
 }
@@ -4417,7 +4426,7 @@ class Match {
       this.tryShield(p);
   }
   effectiveSpeed(p) {
-    return p.speed * this.speedMul * (this.potato?.holder === p.id ? POTATO_RULES.speed : 1) * (p.slowTime > 0 ? 1 - FREEZE.slow : 1);
+    return p.speed * this.speedMul * (this.potato ? this.potato.speedOf(p.id) : 1) * (p.slowTime > 0 ? 1 - FREEZE.slow : 1);
   }
   moveWithInput(p, cmd) {
     if (p.stunTime > 0) {
@@ -8327,6 +8336,7 @@ function defaultProfile() {
     wins: 0,
     losses: 0,
     played: 0,
+    first: 0,
     kills: 0,
     bombsPlaced: 0,
     blocksDestroyed: 0,

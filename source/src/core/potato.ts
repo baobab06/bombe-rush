@@ -22,6 +22,8 @@ export const POTATO_RULES = {
   nextDelay: 2.5,
   /** durée de la mèche : 1re patate, 2e, puis toutes les suivantes (s) */
   fuses: [16, 13, 11],
+  /** toute première partie du joueur */
+  introFuses: [12, 10],
   /** vitesse de celui qui la tient */
   speed: 1.15,
   /** distance (cases) à laquelle on touche l'autre */
@@ -88,6 +90,12 @@ export class PotatoState {
     for (let c: number | undefined = goal; c !== undefined; c = prev.get(c)) if (g.tiles[c] === TILE.BLOCK) this.clear(c);
   }
 
+  /** Vitesse : le porteur court plus vite ; toute première partie, le joueur est nettement avantagé. */
+  speedOf(id: number): number {
+    if (this.m.config.adventure?.intro) return id !== 0 ? 0.92 : this.holder === 0 ? 1.4 : 1.15;
+    return this.holder === id ? POTATO_RULES.speed : 1;
+  }
+
   /** `id` peut-il recevoir la patate maintenant ? */
   canGive(id: number): boolean {
     const p = this.m.players[id];
@@ -102,8 +110,9 @@ export class PotatoState {
       if (this.wait > 0) return;
       const alive = m.players.filter((p) => p.alive);
       if (alive.length < 2) return;
-      const f = POTATO_RULES.fuses;
-      this.holder = m.rng.shuffle(alive)[0].id;
+      const intro = !!m.config.adventure?.intro;
+      const f = intro ? POTATO_RULES.introFuses : POTATO_RULES.fuses;
+      this.holder = m.rng.shuffle(intro ? alive.filter((p) => p.id !== 0) : alive)[0].id;
       this.from = -1;
       this.noBack = 0;
       this.fuse = this.total = f[Math.min(this.round, f.length - 1)];
@@ -141,6 +150,8 @@ export class PotatoState {
     this.from = this.holder;
     this.holder = best;
     this.noBack = POTATO_RULES.noBack;
+    // première partie : toujours le temps de la refiler
+    if (best === 0 && m.config.adventure?.intro) this.fuse = Math.max(this.fuse, 6);
     m.events.push({ t: "potatoPass", from: this.from, to: best, x: m.players[best].x, y: m.players[best].y });
   }
 }

@@ -41,7 +41,7 @@ function tags(l: AdvLevel): string {
 }
 
 /** Fenêtre de fin (étage ou défi). */
-function resultSheet(ctx: AppCtx, o: { won: boolean; top: string; kick: string; lines: string; rewards?: Reward[]; tip?: string; buttons: [string, string, () => void][] }) {
+export function resultSheet(ctx: AppCtx, o: { won: boolean; top: string; kick: string; lines: string; rewards?: Reward[]; tip?: string; buttons: [string, string, () => void][] }) {
   ctx.modal.open(
     (sheet, close) => {
       sheet.classList.add("adv-res", o.won ? "won" : "lost");

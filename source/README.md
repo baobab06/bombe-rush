@@ -162,6 +162,12 @@ l'adresse du serveur (`src/net/config.ts`). Rien à réécrire.
 
 ---
 
+## 👶 Premiers pas (1.24.0)
+
+`src/meta/first-steps.ts` : un nouveau joueur commence par une partie de Patate chaude très facile (`FIRST_LEVEL`), choisit son
+pseudo ensuite, puis l'accueil s'ouvre selon le nombre de parties jouées (`UNLOCKS`). `profile.first` = 0 pour les anciens joueurs.
+« Défie un pote » (fin de partie) crée une salle avec le même mode et ouvre le partage du lien ; l'invité est prêt d'office.
+
 ## 🥔 Nouveautés 1.23.0
 
 - **Équipes** (`team`) : 2 contre 2 à élimination ; **Patate chaude** (`potato`, `src/core/potato.ts`). Les versions du jeu avant

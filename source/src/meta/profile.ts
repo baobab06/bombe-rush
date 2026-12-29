@@ -91,6 +91,8 @@ export interface Profile {
   wins: number;
   losses: number;
   played: number;
+  /** premiers pas : 0 = ancien joueur ou pas commencé ; voir meta/first-steps.ts */
+  first: number;
   kills: number;
   bombsPlaced: number;
   blocksDestroyed: number;
@@ -182,6 +184,7 @@ export function defaultProfile(): Profile {
     wins: 0,
     losses: 0,
     played: 0,
+    first: 0,
     kills: 0,
     bombsPlaced: 0,
     blocksDestroyed: 0,

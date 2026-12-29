@@ -26,6 +26,8 @@
       <!-- entraînement du tutoriel : objectifs (à la place du chrono, hors de l'arène) -->
       <div class="tut-coach" id="tutCoach" hidden></div>
     </div>
+    <!-- premières parties : une consigne à la fois -->
+    <div class="first-hint" id="firstHint" hidden><b id="firstHintTxt"></b><button id="btnFirstSkip">Passer ▸</button></div>
     <!-- mode spectateur (Chaos, salle privée) : après élimination -->
     <div class="spec" id="hudSpec" hidden>
       <button class="spec-btn spec-prev" id="btnSpecPrev" aria-label="Joueur précédent"><b>◀</b><span>Joueur<br>précédent</span></button>
@@ -458,6 +460,7 @@
         <p class="res-facts" id="resFacts"></p>
         <div class="res-actions">
           <button class="btn btn-ghost" id="btnMenu"><span>Menu</span></button>
+          <button class="btn btn-purple btn-dare" id="btnDare"><span>😈 DÉFIE UN POTE</span></button>
           <button class="btn btn-yellow" id="btnAgain"><span>REJOUER</span></button>
         </div>
       </div>

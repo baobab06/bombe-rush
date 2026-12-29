@@ -333,7 +333,7 @@ export class Match {
 
   /** Vitesse réelle du moment (Chaos, gel) ; la vitesse de base du joueur n'est jamais modifiée. */
   effectiveSpeed(p: PlayerState): number {
-    return p.speed * this.speedMul * (this.potato?.holder === p.id ? POTATO_RULES.speed : 1) * (p.slowTime > 0 ? 1 - FREEZE.slow : 1);
+    return p.speed * this.speedMul * (this.potato ? this.potato.speedOf(p.id) : 1) * (p.slowTime > 0 ? 1 - FREEZE.slow : 1);
   }
 
   /** Déplacement seul (glace et vitesse comprises) : sert aussi à la prédiction en ligne. */

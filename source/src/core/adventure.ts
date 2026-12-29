@@ -32,6 +32,8 @@ export interface AdventureRules {
   stars: [number, number];
   /** le joueur 1 est un boss */
   boss?: BossRules;
+  /** toute première partie : patates plus courtes, jamais donnée d'abord au joueur */
+  intro?: boolean;
 }
 
 /** Bouclier du boss après chaque coup (s). */

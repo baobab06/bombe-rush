@@ -2308,3 +2308,23 @@ html:not([lang="fr"]) .home-row2 .btn-private { font-size: min(4.2cqh, 2cqw); }
 .pv-actions:has(.btn + .btn) .btn { font-size: min(3.6cqh, 1.55cqw); gap: .6cqh; }
 .mp-list .mp-mode .mp-txt b { font-size: min(2.9cqh, 1.24cqw); letter-spacing: 0; }
 .ch-board .world-rows li { grid-template-columns: 7cqh minmax(0, 1fr) auto; }
+
+/* ---- Premiers pas et « Défie un pote » */
+.first-hint { position: absolute; z-index: 6; left: 50%; top: calc(var(--st) + max(6px, 2cqh)); transform: translateX(-50%); display: flex; align-items: center; gap: 1.6cqh; width: max-content; max-width: 62cqw; pointer-events: none; }
+.first-hint[hidden], .first-hint b:empty { display: none; }
+.first-hint b { padding: 1cqh 2.6cqh 1.3cqh; border-radius: 99px; background: rgba(20,12,60,.92); border: var(--edge) solid #ffd23f; color: #fff; font-size: max(13px, 4.6cqh); line-height: 1.15; }
+.first-hint.pop b { animation: fhPop .35s ease-out; }
+@keyframes fhPop { from { opacity: .2; scale: .85; } }
+.first-hint button { pointer-events: auto; padding: 1.2cqh 2cqh; min-height: 40px; border-radius: 99px; background: rgba(20,12,60,.7); color: #d9d6ff; font-weight: 800; font-size: max(11px, 3.2cqh); border: 0; white-space: nowrap; }
+.home.lk-adventure #btnAdventure, .home.lk-modes #homeModeCard, .home.lk-shop #btnShop, .home.lk-pass #btnMissions, .home.lk-rank #btnRanking,
+.home.lk-pass #homeNews, .home.lk-shop #btnAdvent, .home.lk-shop [data-bwallet], .home.lk-shop .wallet-plus, .home.lk-rank .hc-rank { display: none; }
+.home .home-dock { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.res-actions:has(#btnDare:not([hidden])) { grid-template-columns: .7fr 1.5fr 1.1fr; gap: 1.2cqh; }
+.res-actions:has(#btnDare:not([hidden])) .btn { font-size: min(3.9cqh, 1.75cqw); padding-left: .6cqh; padding-right: .6cqh; min-width: 0; white-space: nowrap; }
+.first-hint { position: static; transform: none; }
+.first-hint b { position: absolute; z-index: 6; left: 50%; top: calc(var(--st) + max(4px, 1cqh)); translate: -50% 0; width: max-content; max-width: 56cqw; }
+.first-hint button { position: absolute; z-index: 6; right: calc(var(--sr, 0px) + 2.6cqh); top: 33cqh; }
+#lobbyModes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.2cqh; }
+#lobbyModes button { min-width: 0; padding-left: .6cqh; padding-right: .6cqh; font-size: min(2.5cqh, 1cqw) !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#btnLobbyMain { min-width: 0; font-size: min(5cqh, 2.15cqw); padding-left: 1cqh; padding-right: 1cqh; white-space: nowrap; }
+.res-actions .btn-dare { font-size: min(3.3cqh, 1.42cqw) !important; }
